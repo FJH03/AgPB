@@ -77,6 +77,7 @@
 #include <eiface.h>
 #include <edict.h>
 #include <interface.h>
+#include <basehandle.h>
 #include <basetypes.h>
 #include <const.h>
 #include <mathlib/vector.h>
@@ -84,6 +85,8 @@
 #include <dt_common.h>
 #include <dt_send.h>
 #include <server_class.h>
+#include <tier1/strtools.h>
+#include "game_target.h"
 
 /**
  * 一条网络字段的描述。
@@ -259,38 +262,51 @@ inline float NetVar_GetArrayFloat( const void *pBase, const BotNetVar &nv, int i
 // ---------------------------------------------------------------------------
 // EHANDLE（CBaseHandle）
 //
-// 重要：这个 x64 移植版里 CBaseHandle::m_Index 是 **uintp**（basehandle.h:66），
-// 即指针宽度 = 8 字节，而不是 4。读 EHandle 字段必须读 8 字节。
-//
-// 打包规则（basehandle.h:98）：
-//     m_Index = entry | (serial << NUM_ENT_ENTRY_BITS)
-// NUM_ENT_ENTRY_BITS = MAX_EDICT_BITS + 1 = 12（const.h:68 / const.h:78），
-// 即 entry 占低 12 位、ENT_ENTRY_MASK = 0xFFF。
-//
-// 实例：m_hViewModel 的两个元素读出来是 0x068AB05F / 0x0639605E，
-// 解包后 entry = 95 / 94 —— 两个连续的实体索引，正是两个 viewmodel。
+// [game-diff] Steam CS:S 的句柄存储是 uint32，CS:CZS 使用 uintp。
+// 句柄宽度用目标 SDK 的 CBaseHandle，数组 stride 由 SendTable 提供。
+// 标量的 stride 可能未设。网络 SendProp 的位数也不代表内存宽度。
 // ---------------------------------------------------------------------------
 
-/** 读 8 字节句柄。仅当该字段确实是 8 字节存储时才有效。 */
+inline uintp NetVar_ReadHandleStorage( const void *storage )
+{
+	static_assert( sizeof( CBaseHandle ) <= sizeof( uintp ), "CBaseHandle must fit uintp" );
+	uintp handle = 0;
+	V_memcpy( &handle, storage, sizeof( CBaseHandle ) );
+	return handle;
+}
+
+inline uintp NetVar_HandleValue( const CBaseHandle &handle )
+{
+	return NetVar_ReadHandleStorage( &handle );
+}
+
 inline uintp NetVar_GetHandle( const void *pBase, const BotNetVar &nv )
 {
-	return *(const uintp *)( (const char *)pBase + nv.offset );
+	return NetVar_ReadHandleStorage( (const char *)pBase + nv.offset );
+}
+
+inline bool NetVar_IsHandleArray( const BotNetVar *nv )
+{
+	return nv != NULL && nv->type == DPT_Array && nv->elementType == DPT_Int &&
+		nv->stride == sizeof( CBaseHandle );
 }
 
 inline uintp NetVar_GetArrayHandle( const void *pBase, const BotNetVar &nv, int index )
 {
-	return *(const uintp *)( (const char *)pBase + nv.offset + nv.stride * index );
+	return NetVar_ReadHandleStorage( (const char *)pBase + nv.offset + nv.stride * index );
 }
 
 inline int  NetVar_HandleEntry( uintp h ) { return (int)( h & ENT_ENTRY_MASK ); }
-inline int  NetVar_HandleSerial( uintp h ) { return (int)( h >> NUM_ENT_ENTRY_BITS ); }
-inline bool NetVar_HandleIsValid( uintp h ) { return h != (uintp)INVALID_EHANDLE_INDEX; }
-
-/** 该字段是否看起来是 8 字节存储（仅供参考，不要当硬判据）。 */
-inline bool NetVar_IsHandleSized( const BotNetVar &nv )
+inline int NetVar_HandleSerial( uintp h )
 {
-	return nv.type == DPT_Int && nv.stride >= (int)sizeof( uintp );
+// [game-diff] Steam CS:S packs the serial at bit 16; CS:CZS packs it after the entry bits.
+#if defined( AGPB_GAME_CSS )
+	return (int)( h >> NUM_SERIAL_NUM_SHIFT_BITS );
+#else
+	return (int)( h >> NUM_ENT_ENTRY_BITS );
+#endif
 }
+inline bool NetVar_HandleIsValid( uintp h ) { return h != (uintp)INVALID_EHANDLE_INDEX; }
 
 // ---------------------------------------------------------------------------
 // 写字段（2026-09-25 重写）
@@ -470,24 +486,6 @@ inline void NetVar_NotifyChanged( edict_t *pEdict, int offset )
 		return;
 
 	pEdict->m_fStateFlags |= FL_EDICT_CHANGED;
-}
-
-/**
- * 按 field 的 stride 决定读取宽度：x64 的 CBaseHandle 是 8 字节，
- * 但早期 32 位构建是 4 字节。
- *
- * 注意：**不要用 stride 做硬判据**。数组的 stride 由 InternalSendPropArray
- * 显式写入，而标量的 m_ElementStride 未必被填。
- * 真正可靠的判据是语义校验（能不能解成实体 + serial 对不对）。
- */
-inline uintp NetVar_ReadHandleRaw( const void *pBase, const BotNetVar &nv )
-{
-	const char *p = (const char *)pBase + nv.offset;
-
-	if ( nv.stride >= (int)sizeof( uintp ) )
-		return *(const uintp *)p;
-
-	return (uintp)( *(const uint32 *)p );
 }
 
 #endif // _INCLUDE_AGPB_NETVARS_H_

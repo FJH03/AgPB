@@ -249,8 +249,7 @@ void CAgPB::UpdatePurchases( CGlobalVars *globals )
 	const int cash = GetNetVarInt( "m_iAccount", -1 );
 	const BotNetVar *inventory = FindNetVar( "m_hMyWeapons" );
 	void *base = NetVarBase();
-	if ( cash < 0 || base == NULL || inventory == NULL || inventory->type != DPT_Array ||
-	     inventory->elementType != DPT_Int || inventory->stride != sizeof( uintp ) )
+	if ( cash < 0 || base == NULL || !NetVar_IsHandleArray( inventory ) )
 	{
 		state.status = "equipment-state-unavailable";
 		return;

@@ -195,9 +195,9 @@ void AgPB_DrawMenuDebug( edict_t *viewer )
 	const CNetVarTable *table = BotNetVarRegistry().GetForEdict( viewer );
 	const BotNetVar *target = table != NULL ? table->Find( "m_hObserverTarget" ) : NULL;
 	IServerUnknown *unknown = viewer->GetUnknown();
-	if ( target == NULL || unknown == NULL || unknown->GetBaseEntity() == NULL )
+	if ( target == NULL || target->type != DPT_Int || unknown == NULL || unknown->GetBaseEntity() == NULL )
 		return;
-	const uintp handle = NetVar_ReadHandleRaw( unknown->GetBaseEntity(), *target );
+	const uintp handle = NetVar_GetHandle( unknown->GetBaseEntity(), *target );
 	if ( !NetVar_HandleIsValid( handle ) )
 		return;
 	CAgPBManager &bots = AgPB_Bots();

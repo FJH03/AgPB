@@ -735,8 +735,7 @@ edict_t *CAgPB::SelectBreakableWeapon( CBotCmd &cmd, bool allowKnife, bool longR
 		if ( clip > 0 || ( clip == 0 && ammo >= 0 && GetNetVarArrayInt( "m_iAmmo", ammo ) > 0 ) )
 			return active;
 	}
-	if ( base != NULL && weapons != NULL && weapons->type == DPT_Array &&
-	     weapons->elementType == DPT_Int && weapons->stride == sizeof( uintp ) )
+	if ( base != NULL && NetVar_IsHandleArray( weapons ) )
 	{
 		for ( int i = 0; i < weapons->elements; ++i )
 		{
@@ -3379,11 +3378,11 @@ bool CAgPB::GetNetVarHandleValue( const char *name, uintp *pHandle ) const
 		return false;
 
 	// EHandle 在网络上就是 DPT_Int；数组（DPT_Array）不走这条路。
-	// 不用 stride 做门禁：标量的 m_ElementStride 永远是 SIZEOF_IGNORE(-1)。
+	// 标量句柄的宽度由目标 SDK 决定，m_ElementStride 不提供该信息。
 	if ( pVar->type != DPT_Int )
 		return false;
 
-	*pHandle = NetVar_ReadHandleRaw( pBase, *pVar );
+	*pHandle = NetVar_GetHandle( pBase, *pVar );
 	return true;
 }
 
@@ -3430,7 +3429,7 @@ edict_t *CAgPB::HandleToEdict( uintp handle ) const
 	if ( pHandleEntity == NULL )
 		return NULL;
 
-	if ( (uintp)pHandleEntity->GetRefEHandle().ToInt() != handle )
+	if ( NetVar_HandleValue( pHandleEntity->GetRefEHandle() ) != handle )
 		return NULL;
 
 	return pEdict;
@@ -3705,7 +3704,7 @@ uintp AgPB_RefEHandle( edict_t *pEdict )
 	if ( pHandleEntity == NULL )
 		return (uintp)INVALID_EHANDLE_INDEX;
 
-	return (uintp)pHandleEntity->GetRefEHandle().ToInt();
+	return NetVar_HandleValue( pHandleEntity->GetRefEHandle() );
 }
 
 void CAgPB::ResetPropAvoidance()

@@ -218,8 +218,7 @@ edict_t *CAgPB::FindOwnedWeapon( const char *classname ) const
 {
 	const BotNetVar *weapons = FindNetVar( "m_hMyWeapons" );
 	void *base = NetVarBase();
-	if ( base == NULL || weapons == NULL || weapons->type != DPT_Array ||
-	     weapons->elementType != DPT_Int || weapons->stride != sizeof( uintp ) ) return NULL;
+	if ( base == NULL || !NetVar_IsHandleArray( weapons ) ) return NULL;
 	for ( int i = 0; i < weapons->elements; ++i )
 	{
 		edict_t *weapon = HandleToEdict( NetVar_GetArrayHandle( base, *weapons, i ) );

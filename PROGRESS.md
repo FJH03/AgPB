@@ -1,6 +1,6 @@
 # AgPB 当前状态与验收
 
-更新于 2026-12-01。当前处于 M3 本地导航与自主行为移植阶段。普通模式以 SyPB 为基线，ZM 和 ZE 以 CS-EBOT 为基线。 [项目约束](AGENTS.md)
+更新于 2026-12-02。当前处于 M3 本地导航与自主行为移植阶段。普通模式以 SyPB 为基线，ZM 和 ZE 以 CS-EBOT 为基线。 [项目约束](AGENTS.md)
 
 | 接手任务 | 先读 |
 |---|---|
@@ -160,7 +160,8 @@ M3a 单 bot 生命周期、M3b 必要清障、M3c 最小战斗已有代表验收
 - **诊断** `agpb_ents` 异常退出根因待查，先用单实体只读查询。部分路点 Add / Load、调试速度和 netvar 写入仍缺有限值检查。原生 `jpeg` 会触发 CS:CZS engine.dll 崩溃，暂不修复，截图用 TGA。几何体检的跳跃提示仅供只读复核。
 - **游戏差异** csczs 站立 / 蹲姿体积随 `sv_cs_use_legacy_viewvectors` 取 62/45 或 72/54，CS:S 固定 62/45，CS:GO 固定 72/54。入口为 [AgPB_RefreshHullSize](src/waypoint.cpp)。差异按 AGENTS 规定显式分支。
 - **构建** [AMBuilder](AMBuilder) 登记 `src/` 头文件并按内容变化触发 AgPB C++ 重编。新增 `.cpp` 要登记，构建脚本保持 ASCII。服务器占用 DLL 时先停服。
-- **CS:S Steam Win64 构建与部署** 外层 `CSS-steam-amd64` 下的 `hl2sdk-css/css` SDK `47f0ea6` 已用于独立构建。编译使用原版头文件和 `AGPB_GAME_CSS`，链接使用原版 x64 SDK 库。正版游戏的 Metamod `1.12.0-dev+1231` 使用 API 16，稳定版构建流程已在 TEMP 复跑通过。已部署的 DLL `D8192BEE` 位于 `O:\SteamLibrary\steamapps\common\Counter-Strike Source\cstrike\addons` 下，`GetApiVersion()` 返回 16。待部署的 Win64 包位于 `build-css-mm-stable/package/addons/`，DLL 为 `0C157EF6`。原版 `CBaseHandle` 使用 32 位存储，库存等反射句柄读回仍需适配和验收。 [构建命令](AGENTS.md#2-构建与部署)
+- **CS:S Steam Win64 构建与部署** 外层 `CSS-steam-amd64` 下的 `hl2sdk-css/css` SDK `47f0ea6` 已用于独立构建。编译使用原版头文件和 `AGPB_GAME_CSS`，链接使用原版 x64 SDK 库。正版游戏的 Metamod `1.12.0-dev+1231` 使用插件 ABI 16。Steam 安装目录里的 AgPB DLL 为 `64F00537`，对应 ABI 16。 [构建命令](AGENTS.md#2-构建与部署)
+- **CS:S 购买** 按目标 SDK 的 `CBaseHandle` 宽度读取武器库存及原生实体句柄。Steam CS:S 的 4 字节库存可进入原生购买和购后确认，CS:CZS 使用 8 字节。两套 SDK 的离线回归覆盖数组步长、标量、序列号和无效句柄。实际购枪、扣款和库存回执待验。
 - **3D 路点预览** 支持通过 `game+download` 导入地图，也可直接指定 `download/maps` 下的 BSP。索引时跳过 BSP 内嵌 ZIP 的无效路径，正常资源仍按挂载顺序读取。实测 Westwood 原版 BSP 和监听服 AGPW 导入 249 点、535 条有向边。 [3D 工具](tools/agpw_view3d_README.md)
 - **测试工具** 旧游戏夹具已移出，现行夹具可按路点和战斗工作流从源码重编。日常查看与属性编辑使用独立 3D 工具。
 

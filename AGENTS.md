@@ -51,11 +51,11 @@ Copy-Item -LiteralPath .\package\addons\sourcemod\scripting\agpb_zr_bridge.sp -D
 - 部署从 `build\package\addons\` 取产物。启动后用 `agpb_list` 确认 `IBotManager=ok`，专服再用 `agpb_mode_status` 核对 ZR 和实际模式。
 - 2026-11-22 补充：仓库根目录的 `waypoints/` 存放可纳入 Git 的正式 AGPW 路点。构建将此目录完整打包到 `addons/AgPB/waypoints/`，部署随 `addons/` 一起覆盖复制。
 - 2026-11-26 补充：等用户提供 CS:S 专用 SDK 后再构建和验收 CS:S（`--game css`）。日常 CS:CZS 构建继续使用 `-s css` 选择现有的 `hl2sdk-css/source-engine-czero/` 构建配置。
-- 2026-12-01 补充：Steam 原版 CS:S Win64 使用 `hl2sdk-css/css/` 和独立构建目录。以下命令适用于 API 16 的 Metamod 稳定版。把 `metamod-source-1.12.0.1231/core` 复制到 TEMP，补齐命令注册宏，再用 `--mms_path` 指定该副本。产物在 `build-css-mm-stable/package/addons/`。
+- 2026-12-01 补充：Steam 原版 CS:S Win64 使用 `hl2sdk-css/css/` 和独立构建目录。以下命令适用于 ABI 16 的 Metamod 稳定版。把 `metamod-source-1.12.0.1231/core` 复制到 TEMP，补齐命令注册宏，再用 `--mms_path` 指定该副本。产物在 `build-css-mm-stable/package/addons/`。
 
 ```powershell
 cd E:\Plugins-Platform\AgPB
-$agpbMmsStable = Join-Path $env:TEMP ("agpb-mms-api16-" + [guid]::NewGuid().ToString('N'))
+$agpbMmsStable = Join-Path $env:TEMP ("agpb-mms-abi16-" + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $agpbMmsStable -ErrorAction Stop | Out-Null
 Copy-Item -LiteralPath ..\metamod-source-1.12.0.1231\core -Destination $agpbMmsStable -Recurse -ErrorAction Stop
 $agpbMmsHeader = Join-Path $agpbMmsStable 'core\ISmmPlugin.h'

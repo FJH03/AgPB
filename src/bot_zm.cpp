@@ -90,7 +90,7 @@ public:
 	bool ShouldHitEntity( IHandleEntity *entity, int ) override
 	{
 		if ( entity == NULL ) return false;
-		const uintp handle = (uintp)entity->GetRefEHandle().ToInt();
+		const uintp handle = NetVar_HandleValue( entity->GetRefEHandle() );
 		const int index = NetVar_HandleEntry( handle );
 		return !NetVar_HandleIsValid( handle ) || index == 0 || index > m_Clients;
 	}

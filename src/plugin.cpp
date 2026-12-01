@@ -544,8 +544,12 @@ static void Cmd_NetHandle( const CCommand &args )
 	if ( pBase == NULL )
 		return;
 
-	// 读寄存器宽度由 stride 决定；不拿 stride 做门禁。
-	const uintp h = NetVar_ReadHandleRaw( pBase, *pVar );
+	if ( pVar->type != DPT_Int && !NetVar_IsHandleArray( pVar ) )
+	{
+		META_CONPRINTF( "[AgPB] %s is not a handle or handle array\n", pVar->name );
+		return;
+	}
+	const uintp h = NetVar_GetHandle( pBase, *pVar );
 
 	META_CONPRINTF( "[AgPB] %s raw=0x%016llX\n", pVar->name, (unsigned long long)h );
 

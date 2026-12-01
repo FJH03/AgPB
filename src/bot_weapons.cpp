@@ -63,8 +63,7 @@ void OwnedInventory( const CAgPB &bot, CUtlVector<OwnedWeapon> &inventory, uintp
     bot.GetNetVarHandleValue( "m_hActiveWeapon", &active );
     const BotNetVar *field = bot.FindNetVar( "m_hMyWeapons" );
     void *base = bot.NetVarBase();
-    if ( base == NULL || field == NULL || field->type != DPT_Array ||
-         field->elementType != DPT_Int || field->stride != sizeof( uintp ) ) return;
+    if ( base == NULL || !NetVar_IsHandleArray( field ) ) return;
     for ( int i = 0; i < field->elements; ++i )
     {
         const uintp handle = NetVar_GetArrayHandle( base, *field, i );

@@ -333,7 +333,7 @@ public:
 	{
 		if ( entity == NULL || entity == m_Ignore )
 			return true;
-		if ( NetVar_HandleIsValid( m_OnlyHandle ) && (uintp)entity->GetRefEHandle().ToInt() != m_OnlyHandle )
+		if ( NetVar_HandleIsValid( m_OnlyHandle ) && NetVar_HandleValue( entity->GetRefEHandle() ) != m_OnlyHandle )
 			return true;
 		ICollideable *collide = m_Ctx.pTrace->GetCollideable( entity );
 		if ( collide == NULL || collide->GetSolid() == SOLID_NONE )
@@ -357,7 +357,7 @@ public:
 		if ( m_Result.found && fraction >= m_Fraction )
 			return true;
 
-		const uintp handle = (uintp)entity->GetRefEHandle().ToInt();
+		const uintp handle = NetVar_HandleValue( entity->GetRefEHandle() );
 		const int entry = NetVar_HandleEntry( handle );
 		edict_t *edict = NetVar_HandleIsValid( handle ) && entry > 0 && entry < MAX_EDICTS
 			? m_Ctx.pEngine->PEntityOfEntIndex( entry ) : NULL;
@@ -598,7 +598,7 @@ public:
 		ICollideable *collide = m_Ctx.pTrace->GetCollideable( entity );
 		if ( !AgPB_BlocksWalkHull( collide ) || ( collide->GetSolidFlags() & FSOLID_TRIGGER ) != 0 ) return false;
 
-		const uintp handle = (uintp)entity->GetRefEHandle().ToInt();
+		const uintp handle = NetVar_HandleValue( entity->GetRefEHandle() );
 		const int index = NetVar_HandleEntry( handle );
 		if ( !NetVar_HandleIsValid( handle ) || index <= 0 || index >= MAX_EDICTS ||
 		     ( gpGlobals != NULL && index <= gpGlobals->maxClients ) ) return false;
@@ -656,7 +656,7 @@ public:
 	{
 		if ( m_SkipClients > 0 && entity != NULL )
 		{
-			const uintp handle = (uintp)entity->GetRefEHandle().ToInt();
+			const uintp handle = NetVar_HandleValue( entity->GetRefEHandle() );
 			const int index = NetVar_HandleEntry( handle );
 			if ( NetVar_HandleIsValid( handle ) && index > 0 && index <= m_SkipClients ) return false;
 		}
@@ -680,7 +680,7 @@ public:
 		if ( entity == NULL || entity == m_Self || entity == m_ExitContact ) return true;
 		ICollideable *collide = m_Ctx.pTrace->GetCollideable( entity );
 		if ( !NavigationSolid( collide ) ) return true;
-		const uintp handle = (uintp)entity->GetRefEHandle().ToInt();
+		const uintp handle = NetVar_HandleValue( entity->GetRefEHandle() );
 		const int index = NetVar_HandleEntry( handle );
 		edict_t *edict = NetVar_HandleIsValid( handle ) && index > 0 && index < MAX_EDICTS
 			? m_Ctx.pEngine->PEntityOfEntIndex( index ) : NULL;

@@ -199,8 +199,7 @@ bool CAgPB::ReadWeaponPickupSlots( edict_t *(&slots)[2] ) const
 	const BotNetVar *inventory = FindNetVar( "m_hMyWeapons" );
 	const void *base = NetVarBase();
 	const uintp self = AgPB_RefEHandle( m_pEdict );
-	if ( !NetVar_HandleIsValid( self ) || base == NULL || inventory == NULL || inventory->type != DPT_Array ||
-	     inventory->elementType != DPT_Int || inventory->stride != sizeof( uintp ) ) return false;
+	if ( !NetVar_HandleIsValid( self ) || base == NULL || !NetVar_IsHandleArray( inventory ) ) return false;
 	for ( int i = 0; i < inventory->elements; ++i )
 	{
 		edict_t *weapon = HandleToEdict( NetVar_GetArrayHandle( base, *inventory, i ) );
