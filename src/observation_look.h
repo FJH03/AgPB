@@ -1,4 +1,4 @@
-// AgPB idle and investigation observation angles. GPL-3.0-only.
+// AgPB idle and investigation observation angles. MITNC-1.0-only.
 // SyPB navigate.cpp FacePosition and CS-EBOT basecode.cpp normalize view
 // angles after turning. Source mathlib confirms negative pitch looks up.
 #ifndef _INCLUDE_AGPB_OBSERVATION_LOOK_H_

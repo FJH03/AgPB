@@ -1,4 +1,4 @@
-// AgPB view/movement command policy. GPL-3.0-only.
+// AgPB view/movement command policy. MITNC-1.0-only.
 // Behavior baseline: SyPB 4c364fb, Bot::FacePosition (navigate.cpp) and
 // Bot::RunPlayerMovement (basecode.cpp); compared with CS-EBOT 2333562,
 // Bot::UpdateLooking and its separate m_moveAngles command path.

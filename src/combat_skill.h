@@ -1,4 +1,4 @@
-// AgPB SyPB normal-mode difficulty and aim policy. GPL-3.0-only.
+// AgPB SyPB normal-mode difficulty and aim policy. MITNC-1.0-only.
 // SyPB 4c364fb: control.cpp difficulty mapping; globals.cpp g_skillTab;
 // combat.cpp GetAimPosition/LookupEnemy/FocusEnemy/DoFirePause;
 // navigate.cpp FacePosition. Matching CS-EBOT 2333562 files were compared;

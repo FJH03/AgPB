@@ -1,4 +1,4 @@
-// AgPB infection-mode target and route decisions. GPL-3.0-only.
+// AgPB infection-mode target and route decisions. MITNC-1.0-only.
 #ifndef AGPB_ZM_PURSUIT_H
 #define AGPB_ZM_PURSUIT_H
 

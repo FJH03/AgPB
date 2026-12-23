@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MITNC-1.0-only
 // SyPB close-player avoidance, executed with Source hull safety.
 // See player_avoidance.h for source versions and retained copyright notice.
 #include <in_buttons.h>

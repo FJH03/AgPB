@@ -3,7 +3,7 @@
  * Adapted from SyPB source/basecode.cpp task dispatch and navigate.cpp FindGoal.
  * Copyright (c) 2003-2023 HsK-Dev Blog.
  * Copyright (c) 2003-2009 Yet Another POD-Bot Development Team.
- * SyPB's permission notice is retained in tasks.cpp. AgPB: GPL-3.0-only.
+ * SyPB's permission notice is retained in tasks.cpp. AgPB: MITNC-1.0-only.
  * CS-EBOT's process handling and goal selection were compared; its zombie
  * branches are deliberately not part of normal bomb/hostage/no-objective play.
  */

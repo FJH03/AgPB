@@ -2,7 +2,7 @@
  * AgPB - read-only adaptation of Source ZBot path obstacle detection.
  * Algorithm reference: Valve Corporation / Michael S. Booth (2003),
  * game/server/cstrike/bot/cs_bot_nav.cpp and game/shared/obstacle_pushaway.cpp.
- * AgPB implementation is GPL-3.0; it uses only public engine interfaces.
+ * AgPB implementation is MITNC-1.0; it uses only public engine interfaces.
  */
 #include <tier1/strtools.h>
 #include <mathlib/mathlib.h>

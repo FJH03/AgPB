@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MITNC-1.0-only
 // Optional read-only observer. No preparation, native AI calls, settings,
 // movement, input, damage or synthetic events. The operator verifies user
 // authorization and the repaired CS:CZS game DLL, and ends the scene on human death.

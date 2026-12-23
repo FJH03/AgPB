@@ -6,7 +6,7 @@
  * Team) was checked for the corresponding objective entities. This observer
  * contains no GoldSrc entity access or zombie-specific branches.
  *
- * GPL-3.0 project code. Entity fields and their meaning are checked against
+ * MITNC-1.0 project code. Entity fields and their meaning are checked against
  * Valve's Source SDK SendTables; no game DLL symbols are linked.
  */
 #include <tier1/strtools.h>

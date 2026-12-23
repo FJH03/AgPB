@@ -1,5 +1,5 @@
 /*
- * AgPB owned-inventory weapon selection. GPL-3.0-only.
+ * AgPB owned-inventory weapon selection. MITNC-1.0-only.
  * Behavior baseline: SyPB 4c364fb source/combat.cpp FireWeapon,
  * SelectBestWeapon and IsWeaponBadInDistance, using the fixed g_weaponSelect order.
  * Personality orders and grenade defaults come from source/globals.cpp

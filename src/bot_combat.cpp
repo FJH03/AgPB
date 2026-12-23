@@ -1,4 +1,4 @@
-// AgPB SyPB normal-mode combat with read-only Source physics checks. GPL-3.0-only.
+// AgPB SyPB normal-mode combat with read-only Source physics checks. MITNC-1.0-only.
 //
 // Behavior is adapted from SyPB source/combat.cpp ResetCheckEnemy,
 // LookupEnemy, GetAimPosition, FocusEnemy and FireWeapon, with the matching

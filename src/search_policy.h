@@ -1,4 +1,4 @@
-// AgPB bounded perception memory and local search policy. GPL-3.0-only.
+// AgPB bounded perception memory and local search policy. MITNC-1.0-only.
 // SyPB basecode.cpp last-enemy / ACTIONFORENEMY and CAMP behavior is the
 // baseline; matching CS-EBOT basecode/combat/navigate paths were compared.
 // Hidden entities are never a source of refreshed observation coordinates.

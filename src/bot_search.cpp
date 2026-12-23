@@ -1,5 +1,5 @@
 // AgPB observed enemy memory and bounded normal-mode investigation.
-// GPL-3.0-only. SyPB source/basecode.cpp last-enemy/ACTIONFORENEMY and CAMP,
+// MITNC-1.0-only. SyPB source/basecode.cpp last-enemy/ACTIONFORENEMY and CAMP,
 // source/navigate.cpp SetLastEnemy/goal selection, source/combat.cpp visibility
 // are the behavior baseline; the matching CS-EBOT files were compared.
 // Copyright (c) 2003-2023 HsK-Dev Blog.

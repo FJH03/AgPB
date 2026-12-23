@@ -1,4 +1,4 @@
-// AgPB GPL-3.0-only. Config keys and index mapping from SyPB 4c364fb
+// AgPB MITNC-1.0-only. Config keys and index mapping from SyPB 4c364fb
 // source/interface.cpp general.cfg. See weapon_selection.h for attribution.
 #include <climits>
 #include <filesystem.h>

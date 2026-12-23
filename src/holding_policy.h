@@ -1,6 +1,6 @@
 // Task posture shared by navigation, combat and owned-weapon execution.
 // SyPB's TASK_CAMP retains position; WAYPOINT_CROUCH selects its duck posture.
-// AgPB: GPL-3.0-only. Engine-independent lifecycle/ownership boundaries.
+// AgPB: MITNC-1.0-only. Engine-independent lifecycle/ownership boundaries.
 #ifndef AGPB_HOLDING_POLICY_H
 #define AGPB_HOLDING_POLICY_H
 #include "tasks.h"

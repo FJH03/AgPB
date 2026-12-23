@@ -1,5 +1,5 @@
 /*
- * AgPB ordinary-mode ground weapon pickup. GPL-3.0-only.
+ * AgPB ordinary-mode ground weapon pickup. MITNC-1.0-only.
  * Based on SyPB 4c364fb source/basecode.cpp (RateGroundWeapon, FindItem,
  * SetConditions and TASK_PICKUPITEM). The upstream copyright and license
  * are retained in weapon_selection.h. CS-EBOT 2333562 removes this normal

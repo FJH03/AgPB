@@ -1,4 +1,4 @@
-// AgPB leased high-level agent intentions. GPL-3.0-only.
+// AgPB leased high-level agent intentions. MITNC-1.0-only.
 // The LLM+harness owns the top-level goal while its lease is valid. SyPB-derived
 // local navigation, combat and execution children carry it out with CUserCmd;
 // local goal selection resumes when the lease ends. CS-EBOT's absolute process

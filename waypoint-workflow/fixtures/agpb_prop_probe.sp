@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MITNC-1.0-only
 // Optional navigation-only fixture; never packaged with AgPB.
 // Property/identity helpers follow agpb_jump_fixture.sp/agpb_player_fixture.sp.
 // Explicit existing entity only; no entity search, creation, damage, health,

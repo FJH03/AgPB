@@ -1,4 +1,4 @@
-// AgPB ZM / ZE behavior. GPL-3.0-only.
+// AgPB ZM / ZE behavior. MITNC-1.0-only.
 // Behavioral reference: CS-EBOT 2333562 source/ssm/default.cpp,
 // source/navigate.cpp (FindGoalHuman/FindGoalZombie) and source/combat.cpp
 // (both Copyright (c) 2003-2009 Yet Another POD-Bot Development Team)

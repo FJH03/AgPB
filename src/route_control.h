@@ -1,4 +1,4 @@
-// AgPB terminal movement policy. GPL-3.0-only.
+// AgPB terminal movement policy. MITNC-1.0-only.
 // Route traversal keeps SyPB/CS-EBOT waypoint semantics. Final approaches
 // grounded landing alignment and authored tight ground anchors use velocity
 // feedback without entity writes.

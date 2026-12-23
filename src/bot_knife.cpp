@@ -1,5 +1,5 @@
 /*
- * AgPB normal-mode knife selection. GPL-3.0-only.
+ * AgPB normal-mode knife selection. MITNC-1.0-only.
  * Behavior baseline: SyPB 4c364fb source/basecode.cpp BotAI and
  * IsOnAttackDistance, source/navigate.cpp HeadTowardWaypoint, and
  * source/combat.cpp FireWeapon and IsGroupOfEnemies. Compared with CS-EBOT

@@ -1,4 +1,4 @@
-// AgPB transport waypoint execution. GPL-3.0-only.
+// AgPB transport waypoint execution. MITNC-1.0-only.
 #include <cstdio>
 #include <engine/IEngineTrace.h>
 #include <gametrace.h>

@@ -1,7 +1,7 @@
 // Owned-weapon execution for the SyPB policy in weapon_selection.h.
 // Infection knife travel and idle swings reference CS-EBOT 2333562 basecode.cpp and control.cpp,
 // Copyright (c) 2003-2009 Yet Another POD-Bot Development Team and CS-EBOT contributors.
-// AgPB: GPL-3.0-only. Reads public SendTables; submits CUserCmd only.
+// AgPB: MITNC-1.0-only. Reads public SendTables; submits CUserCmd only.
 #include <tier1/strtools.h>
 #include <in_buttons.h>
 #include <const.h>

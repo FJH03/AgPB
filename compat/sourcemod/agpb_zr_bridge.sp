@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MITNC-1.0-only
 #pragma semicolon 1
 #pragma newdecls required
 #include <sourcemod>

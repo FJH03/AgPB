@@ -45,5 +45,5 @@ Steam 原版 CS:S Win64 使用 `hl2sdk-css/css/lib/public/x64/` 下的预编译�
 
 ## 许可证
 
-[GPL-3.0](LICENSE)。普通模式以 SyPB 为基线，ZM 和 ZE 以 CS-EBOT 为基线。移植保留原项目的出处与版权。
+[MITNC-1.0](LICENSE)。普通模式以 SyPB 为基线，ZM 和 ZE 以 CS-EBOT 为基线。移植保留原项目的出处与版权。
 参考实现：[CS-EBOT](https://github.com/EfeDursun125/CS-EBOT) → [SyPB](https://github.com/CCNHsK-Dev/SyPB) → [YaPB](https://github.com/yapb/yapb)。

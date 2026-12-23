@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MITNC-1.0-only
 // Standalone, SDK-free regression for the ground-prop recovery policy.
 // The geometry oracle is an independent swept point against Minkowski-expanded
 // rectangles. Motion uses Source's public ground Friction/Accelerate equations

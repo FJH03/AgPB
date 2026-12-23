@@ -9,7 +9,7 @@
  * remembered-process behavior; no zombie process behavior is included.
  * See tasks.cpp for the SyPB permission notice.
  *
- * AgPB adaptation: GPL-3.0-only.
+ * AgPB adaptation: MITNC-1.0-only.
  */
 #ifndef _INCLUDE_AGPB_TASKS_H_
 #define _INCLUDE_AGPB_TASKS_H_

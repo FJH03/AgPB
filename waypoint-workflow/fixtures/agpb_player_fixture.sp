@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MITNC-1.0-only
 // Optional navigation-only regression fixture, never packaged with AgPB.
 // Finite/active/argument/property helpers follow agpb_jump_fixture.sp.
 // Preparation writes exactly two one-shot fake-client teleports. Sampling is

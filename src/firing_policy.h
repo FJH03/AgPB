@@ -1,5 +1,5 @@
 /*
- * AgPB SyPB fire buttons, weapon zoom and AI-delay policy. GPL-3.0-only.
+ * AgPB SyPB fire buttons, weapon zoom and AI-delay policy. MITNC-1.0-only.
  * Baseline: SyPB 4c364fb source/combat.cpp LookupEnemy/FireWeapon/DoFirePause,
  * source/basecode.cpp CheckBurstMode and source/globals.cpp
  * g_weaponSelect/g_fireDelay. Compared with CS-EBOT

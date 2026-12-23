@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MITNC-1.0-only
 // Throw decisions reference SyPB 4c364fb basecode.cpp and CS-EBOT 2333562
 // basecode.cpp / source/ssm/throw*.cpp, Copyright (c) 2003-2009 Yet Another
 // POD-Bot Development Team and Copyright (c) 2003-2023 HsK-Dev Blog (SyPB).

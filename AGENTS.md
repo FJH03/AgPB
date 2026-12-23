@@ -78,7 +78,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
 - 路点、连边及跳跃标志一律手工制作。原生 NAV 和几何体检只读，禁止自动导入 NAV 图、自动连线和自动补跳跃标志。
 - 目标游戏为 csczs（当前）、CS:S 和 CS:GO。只实现用户确认的游戏差异。实现点用 `AGPB_GAME_<目标>` 显式编译期分支，可用编译期常量，并用 `[game-diff]` 注释说明。禁止为区分游戏而读内存或运行期探测。
 - 普通模式（SyPB）与 ZM / ZE（EBot）共用插件、路点格式和核心，通过运行期 profile 区分。
-- 普通模式以 SyPB 为行为基线，CS-EBOT 仅作实现对照。移植时对照同名文件，普通模式剔除僵尸专用分支。引擎源码仅用于核实公开接口、物理和伤害规则。遵守 GPL-3.0，保留移植代码的来源与版权。
+- 普通模式以 SyPB 为行为基线，CS-EBOT 仅作实现对照。移植时对照同名文件，普通模式剔除僵尸专用分支。引擎源码仅用于核实公开接口、物理和伤害规则。遵守 MITNC-1.0，保留移植代码的来源与版权。
   - SyPB `4c364fb` 在 `E:\Plugins-Platform\refs\SyPB`，使用 `Project SyPB\SyPB_BOT\`。`SwNPC\` 和 `AMXX\` 不在移植范围内。
   - CS-EBOT `2333562` 在 `E:\Plugins-Platform\refs\CS-EBOT`，是 ZP / ZE 专用参考。
   - CS:CZS 引擎源码在 `E:\Plugins-Platform\hl2sdk-css\source-engine-czero\`。

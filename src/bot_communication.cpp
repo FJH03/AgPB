@@ -3,7 +3,7 @@
  * Project SyPB/SyPB_BOT/source/{chatlib,interface,basecode,combat}.cpp.
  * Copyright (c) 2003-2023 HsK-Dev Blog.
  * Copyright (c) 2003-2009 Yet Another POD-Bot Development Team.
- * SyPB permission notice: tasks.cpp. AgPB adaptation: GPL-3.0-only.
+ * SyPB permission notice: tasks.cpp. AgPB adaptation: MITNC-1.0-only.
  * CS-EBOT 2333562 was compared for fake-client command transport.
  */
 #include <tier1/strtools.h>

@@ -2852,7 +2852,7 @@ static bool IsBotPoolName( char *name, int maxLength )
 }
 
 // The name lexicon and unused-name policy follow SyPB (SyPB Team / HsK-Dev and
-// Yet Another POD-Bot Development Team, GPL-3.0). See SyPB control.cpp / interface.cpp.
+// Yet Another POD-Bot Development Team, MITNC-1.0). See SyPB control.cpp / interface.cpp.
 // Compare CS-EBOT's control.cpp, which additionally mutates names and can tag skill.
 static bool SelectBotPoolName( IServer *server, char ( &name )[MAX_PLAYER_NAME_LENGTH] )
 {
@@ -3016,7 +3016,7 @@ int CAgPBManager::FreeClientSlots() const
 	return MAX( 0, slots );
 }
 
-// Fill and population rules follow SyPB (CCNHsK-Dev and contributors, GPL-3.0).
+// Fill and population rules follow SyPB (CCNHsK-Dev and contributors, MITNC-1.0).
 static ConVar agpb_auto_players( "agpb_auto_players", "-1", FCVAR_GAMEDLL,
 	"Maintain this total player count with AgPB bots. -1 disables; one slot stays open for joins.",
 	true, -1.0f, false, 0.0f );

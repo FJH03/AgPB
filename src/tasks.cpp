@@ -26,7 +26,7 @@
  * arbitration and allows more than one suspended normal-mode task. AgPB's
  * agent authority is a separate goal arbitration layer; local execution
  * children do not acquire authority over their owning goal.
- * AgPB adaptation: GPL-3.0-only.
+ * AgPB adaptation: MITNC-1.0-only.
  */
 #include "tasks.h"
 

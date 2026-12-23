@@ -1,5 +1,5 @@
 // AgPB visibility-constrained SyPB aim selection and shot-route decisions.
-// GPL-3.0-only. SyPB combat.cpp GetAimPosition and basecode.cpp CheckVisibility
+// MITNC-1.0-only. SyPB combat.cpp GetAimPosition and basecode.cpp CheckVisibility
 // are the behavior baseline; matching CS-EBOT combat.cpp/basecode.cpp paths
 // were compared. Correct SyPB's any-visible-bit head branch: preferences may
 // choose a currently proven visible spot or a separately proven penetration

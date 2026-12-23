@@ -1,6 +1,6 @@
-// AgPB bot control menu. GPL-3.0-only.
+// AgPB bot control menu. MITNC-1.0-only.
 // Menu flow follows the g_menus and ClientCommand in SyPB (CCNHsK-Dev
-// and contributors, GPL-3.0). CS-EBOT was checked for comparison.
+// and contributors, MITNC-1.0). CS-EBOT was checked for comparison.
 
 #include <tier1/strtools.h>
 #include <vstdlib/random.h>

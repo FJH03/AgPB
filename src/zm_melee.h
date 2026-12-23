@@ -1,6 +1,6 @@
 // Infection-mode melee from CS-EBOT 2333562, source/ssm/default.cpp and
 // source/combat.cpp. Copyright (c) 2003-2009 Yet Another POD-Bot Development Team.
-// GPL-3.0-only.
+// MITNC-1.0-only.
 #ifndef AGPB_ZM_MELEE_H
 #define AGPB_ZM_MELEE_H
 

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MITNC-1.0-only
 /*
  * Ground-physics-prop recovery, independently adapted from SyPB 4c364fb
  * source/navigate.cpp CheckTerrain/ResetCollideState and compared with

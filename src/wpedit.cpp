@@ -4,7 +4,7 @@
  * 这一层对应 EBot 的 Waypoint 编辑器（ToggleFlags / SetRadius /
  * CreateWaypointPath / Delete / CacheWaypoint / TeleportWaypoint /
  * NodesValid / GetWaypointInfo）和它那套 g_menus[] 路点菜单。
- * 普通模式菜单键位对照 SyPB（CCNHsK-Dev 和贡献者，GPL-3.0）。
+ * 普通模式菜单键位对照 SyPB（CCNHsK-Dev 和贡献者，MITNC-1.0）。
  * 输出字符串一律英文（SRCDS 控制台是 GBK，中文会乱码）。
  */
 

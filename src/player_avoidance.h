@@ -1,5 +1,5 @@
 /*
- * AgPB ground player avoidance policy. GPL-3.0-only.
+ * AgPB ground player avoidance policy. MITNC-1.0-only.
  * Baseline: SyPB 4c364fb source/navigate.cpp CheckCloseAvoidance/CheckTerrain.
  * Compared with CS-EBOT 2333562 source/navigate.cpp GetPlayerPriority and
  * CheckTerrain for human/slot priority and side probes during physical jams.

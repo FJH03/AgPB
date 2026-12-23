@@ -1,4 +1,4 @@
-// AgPB Source CS bullet penetration arithmetic. GPL-3.0-only.
+// AgPB Source CS bullet penetration arithmetic. MITNC-1.0-only.
 // Physics reference: Valve source-engine-czero game/shared/cstrike/
 // cs_player_shared.cpp GetBulletTypeParameters, GetMaterialParameters and
 // CCSPlayer::FireBullet. Weapon script defaults: cs_weapon_parse.cpp.

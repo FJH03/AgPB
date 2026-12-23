@@ -1,5 +1,5 @@
 /*
- * AgPB normal-mode combat movement policy. GPL-3.0-only.
+ * AgPB normal-mode combat movement policy. MITNC-1.0-only.
  * Adapted from SyPB 4c364fb source/combat.cpp Bot::CombatFight and weapon
  * predicates; compared with CS-EBOT 2333562 source/combat.cpp. CS-EBOT shares
  * the SMG lists but omits XM1014 from UsesBadPrimary, and has no equivalent

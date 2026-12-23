@@ -9,7 +9,7 @@
  *
  * SyPB copyright (c) 2003-2023 HsK-Dev Blog.
  * YaPB copyright (c) 2003-2009 Yet Another POD-Bot Development Team.
- * AgPB adaptation: GPL-3.0-only.
+ * AgPB adaptation: MITNC-1.0-only.
  */
 
 #include <in_buttons.h>

@@ -1,4 +1,4 @@
-// AgPB infection-mode target and route policy regression. GPL-3.0-only.
+// AgPB infection-mode target and route policy regression. MITNC-1.0-only.
 #include <cassert>
 #include <limits>
 #include "../src/zm_pursuit.h"

@@ -1,5 +1,5 @@
 /*
- * AgPB local normal-mode goals and idle observation. GPL-3.0-only.
+ * AgPB local normal-mode goals and idle observation. MITNC-1.0-only.
  * Adapted from SyPB source/navigate.cpp FindGoal, source/control.cpp
  * personality initialization and source/basecode.cpp TASK_NORMAL objective
  * guards / FindDefendWaypoint and TASK_CAMP observation.

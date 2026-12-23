@@ -1,4 +1,4 @@
-// AgPB authored ladder traversal policy. GPL-3.0-only.
+// AgPB authored ladder traversal policy. MITNC-1.0-only.
 // Baseline: SyPB 4c364fb source/navigate.cpp DoWaypointNav,
 // SetWaypointOrigin and source/basecode.cpp ChooseAimDirection; compared
 // with CS-EBOT 2333562 source/navigate.cpp and source/basecode.cpp.

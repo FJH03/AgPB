@@ -1,4 +1,4 @@
-// AgPB normal-mode cover. GPL-3.0-only.
+// AgPB normal-mode cover. MITNC-1.0-only.
 // SyPB 4c364fb source/navigate.cpp FindCoverWaypoint and source/combat.cpp
 // Remove-From-Combat behavior: prefer covered points the bot can reach first.
 // Copyright (c) 2003-2023 HsK-Dev Blog.

@@ -1,5 +1,5 @@
 /*
- * AgPB native purchases for ordinary mode and ZR humans. GPL-3.0-only.
+ * AgPB native purchases for ordinary mode and ZR humans. MITNC-1.0-only.
  * Based on SyPB 4c364fb basecode.cpp (PerformWeaponPurchase) and control.cpp
  * (CheckTeamEconomics). The upstream copyright and license are retained in
  * weapon_selection.h. CS-EBOT 2333562 omits ordinary-mode buying.

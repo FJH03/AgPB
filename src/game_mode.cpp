@@ -57,7 +57,7 @@ AgPBGameMode AgPB_MapInfectionMode()
 static void DetectInfectionMode()
 {
 	// Mirrors Zombie-Reloaded-For-CS-CZS 2475551, zr/escape.inc
-	// (Zombie:Reloaded contributors, GPL-3.0-or-later). Older builds have no override.
+	// (Zombie:Reloaded contributors, MITNC-1.0-or-later). Older builds have no override.
 	const ConVar *setting = icvar != NULL ? icvar->FindVar( "zr_ze_mode" ) : NULL;
 	const int overrideMode = setting != NULL ? setting->GetInt() : -1;
 	g_AutoInfectionMode = overrideMode < 0 ? AgPB_MapInfectionMode() :

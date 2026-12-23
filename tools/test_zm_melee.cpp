@@ -1,4 +1,4 @@
-// AgPB infection-mode melee regression. GPL-3.0-only.
+// AgPB infection-mode melee regression. MITNC-1.0-only.
 #include <cassert>
 #include "../src/zm_melee.h"
 

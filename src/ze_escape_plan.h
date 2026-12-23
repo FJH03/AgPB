@@ -13,7 +13,7 @@ namespace AgPBZE
 constexpr float Unreachable = std::numeric_limits<float>::infinity();
 
 // CS-EBOT 2333562, source/navigate.cpp RunAsyncAStar and include/clib.h.
-// Copyright (c) 2003-2009 Yet Another POD-Bot Development Team. GPL-3.0-only.
+// Copyright (c) 2003-2009 Yet Another POD-Bot Development Team. MITNC-1.0-only.
 inline float RandomPathCostMultiplier( std::uint32_t &seed )
 {
 	// Unsigned arithmetic retains the reference LCG's 32-bit wraparound.
@@ -111,7 +111,7 @@ inline bool CanChangeDeparture( int transportIndex, int routeIndex, bool committ
 }
 
 // CS-EBOT 2333562, source/navigate.cpp GetPlayerPriority / CheckStuck.
-// Copyright (c) 2003-2009 Yet Another POD-Bot Development Team. GPL-3.0-only.
+// Copyright (c) 2003-2009 Yet Another POD-Bot Development Team. MITNC-1.0-only.
 inline bool YieldsToPlayer( int botSlot, int otherSlot, bool otherBot )
 {
 	return !otherBot || botSlot > otherSlot;

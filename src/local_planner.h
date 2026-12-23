@@ -22,7 +22,7 @@
  * SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
  *
  * CS-EBOT source/navigate.cpp was compared. Its FindGoalHuman/Zombie camp
- * selection is specific to ZM/ZE and is not used. AgPB: GPL-3.0-only.
+ * selection is specific to ZM/ZE and is not used. AgPB: MITNC-1.0-only.
  * This production policy has no engine dependency, for standalone regression.
  */
 #ifndef _INCLUDE_AGPB_LOCAL_PLANNER_H_

@@ -1,5 +1,5 @@
 /*
- * AgPB authored jump launch policy. GPL-3.0-only.
+ * AgPB authored jump launch policy. MITNC-1.0-only.
  * Mechanism: SyPB 4c364fb source/waypoint.cpp jump learning and
  * source/navigate.cpp JumpAction, compared with CS-EBOT 2333562
  * source/waypoint.cpp and source/navigate.cpp jumpReady/waitForLanding.

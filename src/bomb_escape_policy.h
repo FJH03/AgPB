@@ -1,5 +1,5 @@
 /*
- * AgPB bomb escape budget. GPL-3.0-only.
+ * AgPB bomb escape budget. MITNC-1.0-only.
  * SyPB source/basecode.cpp OutOfBombTimer / TASK_ESCAPEFROMBOMB supplies
  * the normal-mode baseline (travel budget, nearest safe route). CS-EBOT's
  * source/basecode.cpp and navigate.cpp were compared; zombie avoidance

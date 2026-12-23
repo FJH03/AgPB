@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MITNC-1.0-only
 // Opt-in equipment/observation fixture for an explicitly authorized showmatch.
 // No AI, movement, aim or damage changes.
 // The operator verifies authorization and the repaired CS:CZS game DLL before the showmatch.
