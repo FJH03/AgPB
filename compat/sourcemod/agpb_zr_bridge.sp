@@ -2,6 +2,9 @@
 #pragma semicolon 1
 #pragma newdecls required
 #include <sourcemod>
+#undef REQUIRE_EXTENSIONS
+#include <sdktools>
+#define REQUIRE_EXTENSIONS
 
 #define AGPB_ZR_CONVAR "agpb_zr_available"
 #define AGPB_ZR_ROSTER_CONVAR "agpb_zr_roles"
@@ -23,7 +26,7 @@ public Plugin myinfo = {
     name = "AgPB Zombie:Reloaded Bridge",
     author = "AgPB",
     description = "Reports Zombie:Reloaded availability and live player roles to AgPB",
-    version = "1.4.0",
+    version = "1.5.0",
     url = ""
 };
 
@@ -34,8 +37,23 @@ public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int errMax)
     return APLRes_Success;
 }
 
+// No inputs or filter changes. Report only an output the map actually fired.
+public void OnButtonPressed(const char[] output, int caller, int activator, float delay)
+{
+    if (!g_MapRunning || g_RoundEnded || caller <= MaxClients || caller >= GetMaxEntities())
+        return;
+    ConVar sink = FindConVar("agpb_ze_pressed");
+    if (sink != null) {
+        char event[40];
+        FormatEx(event, sizeof(event), "%d %d", caller, GetGameTickCount());
+        sink.SetString(event);
+    }
+}
+
 public void OnPluginStart()
 {
+    if (GetFeatureStatus(FeatureType_Native, "HookEntityOutput") == FeatureStatus_Available)
+        HookEntityOutput("func_button", "OnPressed", OnButtonPressed);
     HookEvent("player_spawn", OnPlayerLifecycle);
     HookEvent("player_death", OnPlayerLifecycle);
     HookEvent("player_team", OnPlayerLifecycle);

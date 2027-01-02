@@ -2,11 +2,11 @@
 
 ## 适用场景
 
-在已加载对应地图和候选路点的游戏里，验证 bot 实际走过的节点、有向边、普通终点停稳及梯子连续穿越。人工计划和部署见 [制作](authoring.md)，地图目标与场景回归见 [专项回归](regression-checks.md)。
+在已加载对应地图和候选路点的游戏里，验证 bot 实际走过的节点、有向边、普通终点停稳及梯子连续穿越。人工计划和部署见 [制作](authoring.md)，任务与清障回归见 [专项回归](regression-checks.md)。
 
 ## 强制规则
 
-- 操作前后检查 `git status --short`。部署目标以 [AGENTS.md](../../AGENTS.md) 为准。按路线和玩法选择 bot 队伍，使用夹具时按其要求绑定身份。换图、换真人队或换场景前先 `agpb_kick all`，读回确认零 bot。单独验证受测 bot 的队伍生命周期时，按[专项回归](regression-checks.md#生命周期回归m3a)切到观察者再返回原队。
+- 操作前后检查 `git status --short`。部署目标以 [AGENTS.md](../../AGENTS.md) 为准。按路线和玩法选择 bot 队伍，使用夹具时按其要求绑定身份。换图、换真人队或换场景前先 `agpb_kick all`，读回确认零 bot。单独验证受测 bot 的队伍生命周期时，按[专项回归](regression-checks.md#任务与身份)切到观察者再返回原队。
 - 使用普通 shell 和游戏原生控制台。每个游戏只由一个操作者串行发命令。游戏截图使用 TGA，禁用 `jpeg`。会话 CFG、原始日志、截图、记录和编译出的 SMX 放系统 TEMP，正式交付见 [制作](authoring.md)。
 
 ## 最小导航
@@ -22,7 +22,7 @@
 同机运行专服和客户端时，用客户端 `net_status` 核对实际的 `Client` UDP 端口。如果它仍占用专服的客户端端口，可在连接前设置 `clientport 27131` 并执行 `net_start`。确认实际端口已切换后，再设置访问口令并连接。
 
 ```powershell
-$session = 'agpb_wp_dust2_session01'
+$session = 'agpb_wp_summer_session01'
 $sessionDir = Join-Path $env:TEMP $session
 New-Item -ItemType Directory -Path $sessionDir -ErrorAction Stop | Out-Null
 .\waypoint-workflow\Invoke-GameConsole.ps1 -SessionName $session `
@@ -35,7 +35,7 @@ New-Item -ItemType Directory -Path $sessionDir -ErrorAction Stop | Out-Null
 
 ## 准备夹具
 
-自动实走先编译和加载 [agpb_waypoint_probe.sp](../fixtures/agpb_waypoint_probe.sp)，它只读玩家状态、C4 与原生事件。梯子再加 `agpb_jump_probe`，其它场景按对应章节追加所需夹具。无 SourceMod 时，用原生命令和事件日志作人工验收，缺少可靠采样的项目标为未验证。
+自动实走先编译和加载 [agpb_waypoint_probe.sp](../fixtures/agpb_waypoint_probe.sp)，它只读玩家状态与原生事件。梯子再加 `agpb_jump_probe`，其它场景按对应章节追加所需夹具。无 SourceMod 时，用原生命令和事件日志作人工验收，缺少可靠采样的项目标为未验证。
 
 从仓库根目录使用部署目标已有的 `spcomp64.exe`。先查看 `sm plugins list`，同名夹具已加载时先结束其场景、卸载并读回。核对 `disabled` 下的同名文件再决定是否替换，保留本轮实际加载的 SMX 及哈希。
 

@@ -1,10 +1,10 @@
 // AgPB infection-mode melee regression. MITNC-1.0-only.
 #include <cassert>
-#include "../src/zm_melee.h"
+#include "../src/ze_melee.h"
 
 int main()
 {
-    using namespace AgPBZMMelee;
+    using namespace AgPBZEMelee;
     assert( LeadsForward( 50.0f, 0.0f, 100.0f, 0.0f ) );
     assert( LeadsForward( 50.0f, 0.0f, 50.0f, 40.0f ) );
     assert( !LeadsForward( 50.0f, 0.0f, 49.0f, 0.0f ) );

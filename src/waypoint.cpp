@@ -78,6 +78,7 @@ void CAgPBWaypoints::RebuildFile()
 
 void CAgPBWaypoints::Clear()
 {
+	++m_Revision;
 	m_GroundSupport.RemoveAll();
 	m_Paths.RemoveAll();
 	m_iTransportCount = 0;
@@ -96,6 +97,7 @@ bool CAgPBWaypoints::SetMapName( const char *pszMapName )
 	if ( V_strcmp( s_szLoadAttempted, pszMapName ) == 0 )
 		return ( m_Paths.Count() > 0 );
 
+	++m_Revision;
 	m_GroundSupport.RemoveAll();
 	m_Paths.RemoveAll();
 	m_iTransportCount = 0;
@@ -105,6 +107,7 @@ bool CAgPBWaypoints::SetMapName( const char *pszMapName )
 	Q_strncpy( s_szLoadAttempted, pszMapName, sizeof( s_szLoadAttempted ) );
 
 	RebuildFile();
+	AgPB_LoadRouteIO( engine );
 
 	return Load();
 }
@@ -123,6 +126,7 @@ const AgPBTransport *CAgPBWaypoints::GetTransport( int index ) const
 
 AgPBPath *CAgPBWaypoints::GetMutable( int i )
 {
+	++m_Revision;
 	m_GroundSupport.RemoveAll();
 	return IsValid( i ) ? &m_Paths[i] : NULL;
 }
@@ -161,6 +165,7 @@ int CAgPBWaypoints::Add( const Vector &vOrigin, unsigned int flags )
 		path.connectionVelocity[s].Init();
 	}
 
+	++m_Revision;
 	m_Paths.AddToTail( path );
 
 	return m_Paths.Count() - 1;
@@ -172,6 +177,7 @@ void CAgPBWaypoints::Delete( int i )
 		return;
 
 	if ( GetTransport( i ) != NULL ) --m_iTransportCount;
+	++m_Revision;
 	m_Paths.Remove( i );
 	m_GroundSupport.RemoveAll();
 
@@ -302,6 +308,7 @@ Vector CAgPBWaypoints::JumpVelocity( int from, int to ) const
 
 bool CAgPBWaypoints::AddLink( int iFrom, int iTo, unsigned int flags )
 {
+	++m_Revision;
 	if ( !IsValid( iFrom ) || !IsValid( iTo ) || iFrom == iTo )
 		return false;
 
@@ -349,6 +356,7 @@ bool CAgPBWaypoints::AddLink( int iFrom, int iTo, unsigned int flags )
 
 bool CAgPBWaypoints::AddLinkDirected( int iFrom, int iTo, unsigned int flags )
 {
+	++m_Revision;
 	if ( !IsValid( iFrom ) || !IsValid( iTo ) || iFrom == iTo )
 		return false;
 
@@ -381,6 +389,7 @@ bool CAgPBWaypoints::AddLinkDirected( int iFrom, int iTo, unsigned int flags )
 
 bool CAgPBWaypoints::RemoveLink( int iFrom, int iTo )
 {
+	++m_Revision;
 	if ( !IsValid( iFrom ) || !IsValid( iTo ) )
 		return false;
 
@@ -688,7 +697,7 @@ bool CAgPBWaypoints::GetLinkCost( int iFrom, int iTo, unsigned int uLinkFlags, f
 
 bool CAgPBWaypoints::FindPath( int iStart, int iGoal, CUtlVector< int > &outPath,
                                 int iTeam, int iAvoidWaypoint, int allowedTransport,
-                                int ebotBotIndex, float *pathCost )
+                                int ebotBotIndex, float *pathCost, AgPBBlockedApproach *approach )
 {
 	outPath.RemoveAll();
 	if ( pathCost != NULL ) *pathCost = AgPBZE::Unreachable;
@@ -749,6 +758,8 @@ bool CAgPBWaypoints::FindPath( int iStart, int iGoal, CUtlVector< int > &outPath
 	if ( !heap.Setup( nCount * ( AgPB_WP_MAX_PATH_INDEX + 1 ) + 1 ) )
 		return false;
 
+	struct Cut { int from, to; };
+	CUtlVector<Cut> cuts;
 	heap.Insert( iStart, nodes[iStart].f );
 
 	while ( !heap.IsEmpty() )
@@ -789,7 +800,16 @@ bool CAgPBWaypoints::FindPath( int iStart, int iGoal, CUtlVector< int > &outPath
 			float flCost = 0.0f;
 
 			if ( !GetLinkCost( iCurrent, iNext, path.connectionFlags[s], flCost ) )
+			{
+				// A missing jump landing may depend on a remote switch.
+				// Keep only the reachable side. Never authorize the jump.
+				const unsigned int leg = path.connectionFlags[s];
+				if ( approach && !approach->path.Count() && !nodes[iNext].isClosed &&
+				     ( !leg || ( leg == AgPB_PATH_JUMP && ( m_Paths[iNext].flags & AgPB_WP_FALLCHECK ) ) ) &&
+				     RequiresGroundSupport( iCurrent, iNext, leg ) )
+					cuts.AddToTail( Cut{ iCurrent, iNext } );
 				continue;
+			}
 			if ( randomize )
 				flCost *= AgPBZE::RandomPathCostMultiplier( seed );
 
@@ -807,6 +827,35 @@ bool CAgPBWaypoints::FindPath( int iStart, int iGoal, CUtlVector< int > &outPath
 		}
 	}
 
+	if ( !approach ) return false;
+	if ( !approach->exhausted.Count() )
+	{
+		approach->exhausted.SetSize( nCount );
+		Q_memset( approach->exhausted.Base(), 0, nCount );
+	}
+	for ( int i = 0; i < nCount; ++i )
+		if ( nodes[i].isClosed ) approach->exhausted[i] = 1;
+
+	// Only now do we know a cut was not bypassed by a live alternate path.
+	int stop = -1;
+	float best = AgPBZE::Unreachable;
+	for ( int j = 0; j < cuts.Count(); ++j )
+	{
+		const Cut link = cuts[j];
+		if ( nodes[link.to].isClosed ) continue;
+		const float onward = approach->distances.To( iGoal, link.to );
+		const float score = nodes[link.from].g + ( m_Paths[link.to].origin - m_Paths[link.from].origin ).Length() + onward;
+		if ( score >= best || onward >= approach->distances.To( iGoal, link.from ) ) continue;
+		stop = link.from;
+		approach->next = link.to;
+		best = score;
+	}
+	if ( stop >= 0 )
+	{
+		for ( int i = stop; IsValid( i ); i = nodes[i].parent )
+			approach->path.AddToTail( i );
+		approach->path.Reverse();
+	}
 	return false;
 }
 
@@ -1249,6 +1298,7 @@ bool CAgPBWaypoints::Load()
 	{
 		for ( int i = 0; i < loaded.Count(); ++i ) loaded[i].transport.targetname[0] = '\0';
 	}
+	++m_Revision;
 	m_Paths.Swap( loaded );
 	m_iTransportCount = transportLoaded ? transportCount : 0;
 	m_GroundSupport.RemoveAll();
@@ -1281,7 +1331,7 @@ struct AgPBWaypointFlagNameEntry
 static const AgPBWaypointFlagNameEntry s_WaypointFlagNames[] =
 {
 	{ AgPB_WP_CAMP,      "CAMP" },
-	{ AgPB_WP_ZMHMCAMP,  "ZMHMCAMP" },
+	{ AgPB_WP_HUMAN_START,  "ZMHMCAMP" },
 	{ AgPB_WP_GOAL,      "GOAL" },
 	{ AgPB_WP_RESCUE,    "RESCUE" },
 	{ AgPB_WP_AVOID,     "AVOID" },

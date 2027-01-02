@@ -25,13 +25,13 @@ struct GrenadeChoice
 {
 	const char *classname;
 	float minRange, maxRange, radius, flight;
-	int normalChance, infectionChance;
+	int chance;
 };
 
 const GrenadeChoice grenades[] = {
-	{ "weapon_hegrenade",    600.0f, 1000.0f, 350.0f, 1.45f, 45, 36 },
-	{ "weapon_flashbang",    320.0f,  800.0f, 256.0f, 1.40f, 60, 36 },
-	{ "weapon_smokegrenade", 400.0f, 1000.0f, 256.0f, 1.60f, 45, 10 },
+	{ "weapon_hegrenade",    600.0f, 1000.0f, 350.0f, 1.45f, 36 },
+	{ "weapon_flashbang",    320.0f,  800.0f, 256.0f, 1.40f, 36 },
+	{ "weapon_smokegrenade", 400.0f, 1000.0f, 256.0f, 1.60f, 10 },
 };
 
 bool GrenadeOwnedBy( edict_t *weapon, edict_t *player )
@@ -129,7 +129,7 @@ void CAgPB::ResetGrenadeThrow()
 	}
 #endif
 	m_Grenade = {};
-	m_flNextGrenadeCheck = m_flGrenadeRetryUntil = 0.0f;
+	m_flNextGrenadeCheck = 0.0f;
 	m_pszGrenadeState = "idle";
 }
 
@@ -137,47 +137,32 @@ bool CAgPB::GrenadeLandingSafe( CGlobalVars *globals, const Vector &landing, flo
 {
 	const float limit = radius * radius;
 	if ( ( m_pInfo->GetAbsOrigin() - landing ).LengthSqr() < limit ) return false;
-	const bool infection = AgPB_IsInfectionMode( AgPB_GameMode() );
 	for ( int slot = 1; slot <= globals->maxClients; ++slot )
 	{
 		edict_t *client = m_Ctx.pEngine->PEntityOfEntIndex( slot );
 		if ( client == NULL || client == m_pEdict || client->IsFree() ) continue;
 		IPlayerInfo *info = m_Ctx.pPlayerInfoManager->GetPlayerInfo( client );
 		if ( info == NULL || !info->IsConnected() || !info->IsPlayer() || info->IsObserver() || info->IsDead() ) continue;
-		if ( infection ? AgPB_ZRRoleForUserId( info->GetUserID() ) == AgPBZRRole::Zombie :
-		          info->GetTeamIndex() != m_pInfo->GetTeamIndex() ) continue;
+		if ( AgPB_ZRRoleForUserId( info->GetUserID() ) == AgPBZRRole::Zombie ) continue;
 		if ( ( info->GetAbsOrigin() - landing ).LengthSqr() < limit ) return false;
 	}
 	return true;
 }
 
-bool CAgPB::CoverGrenadeThreatHidden( edict_t *enemy ) const
-{
-	const Vector offset = GetNetVarVector( "m_vecViewOffset" );
-	Vector visiblePoint;
-	return offset.IsValid() && offset.z > 0.0f &&
-		!CombatAimPoint( enemy, m_pInfo->GetAbsOrigin() + offset, visiblePoint, false );
-}
-
-bool CAgPB::PlanGrenadeThrow( CGlobalVars *globals, bool infection )
+bool CAgPB::PlanGrenadeThrow( CGlobalVars *globals )
 {
 #if defined( AGPB_GAME_CSGO )
 	return false;
 #else
 	const float now = globals->curtime;
 	m_flNextGrenadeCheck = now + 1.0f;
-	const AgPBSearch::Observation &seen = m_Search.visual;
-	const uintp enemy = infection ? m_ZM.sight.handle : (uintp)seen.handle;
-	const int userId = infection ? m_ZM.sight.userId : seen.userId;
-	const float age = now - ( infection ? m_ZM.sight.seenAt : seen.observedAt );
-	if ( userId <= 0 || age < 0.0f || age > 4.0f || ( !infection && ( !seen.valid || age < 0.2f ) ) ) return false;
-	edict_t *targetEntity = HandleToEdict( enemy );
-	if ( infection ? ZMPlayer( targetEntity, AgPBZRRole::Zombie, userId ) == NULL : !IsCombatEnemy( targetEntity, userId ) )
-		return false;
-	if ( m_Tasks.Current().id == AgPBTaskId::SeekCover && !CoverGrenadeThreatHidden( targetEntity ) )
+	const ZESighting &seen = m_ZE.sight;
+	const float age = now - seen.seenAt;
+	if ( seen.userId <= 0 || age < 0.0f || age > 4.0f ||
+	     ZEPlayer( HandleToEdict( seen.handle ), AgPBZRRole::Zombie, seen.userId ) == NULL )
 		return false;
 
-	const Vector target = infection ? m_ZM.sight.origin : Vector( seen.position.x, seen.position.y, seen.position.z );
+	const Vector target = seen.origin;
 	const Vector delta = target - m_pInfo->GetAbsOrigin();
 	if ( !delta.IsValid() || delta.z > 650.0f ) return false;
 	const float range = delta.Length();
@@ -189,14 +174,13 @@ bool CAgPB::PlanGrenadeThrow( CGlobalVars *globals, bool infection )
 	};
 	for ( const GrenadeChoice &choice : grenades )
 	{
-		const int chance = infection ? choice.infectionChance : choice.normalChance;
 		if ( range <= choice.minRange || range >= choice.maxRange ) continue;
 		edict_t *weapon = FindOwnedWeapon( choice.classname );
 		if ( !GrenadeOwnedBy( weapon, m_pEdict ) ) continue;
 		const uintp handle = AgPB_RefEHandle( weapon );
 		const int type = AgPB_ReadNetVarInt( weapon, "m_iPrimaryAmmoType", -1 );
 		const int ammo = type >= 0 ? GetNetVarArrayInt( "m_iAmmo", type, -1 ) : -1;
-		if ( !NetVar_HandleIsValid( handle ) || ammo <= 0 || RandomInt( 1, 100 ) > chance ) continue;
+		if ( !NetVar_HandleIsValid( handle ) || ammo <= 0 || RandomInt( 1, 100 ) > choice.chance ) continue;
 		for ( const Vector &landing : aimPoints )
 		{
 			QAngle aim;
@@ -207,8 +191,8 @@ bool CAgPB::PlanGrenadeThrow( CGlobalVars *globals, bool infection )
 			     !GrenadeLandingSafe( globals, effect, choice.radius + padding ) ) continue;
 			m_Grenade.phase = GrenadePhase::Prepare;
 			m_Grenade.weapon = handle;
-			m_Grenade.enemy = enemy;
-			m_Grenade.userId = userId;
+			m_Grenade.enemy = seen.handle;
+			m_Grenade.userId = seen.userId;
 			m_Grenade.ammoType = type;
 			m_Grenade.ammoBefore = ammo;
 			m_Grenade.deadline = now + 2.5f;
@@ -236,7 +220,7 @@ bool CAgPB::UpdateGrenadeThrow( CGlobalVars *globals, CBotCmd &cmd )
 	const auto finish = [&]( const char *status ) {
 		m_Grenade = {};
 		m_pszGrenadeState = status;
-		m_flNextGrenadeCheck = m_flGrenadeRetryUntil = now + 6.0f;
+		m_flNextGrenadeCheck = now + 6.0f;
 		ResetWeaponSelection( status );
 	};
 	uintp active = (uintp)INVALID_EHANDLE_INDEX;
@@ -267,36 +251,27 @@ bool CAgPB::UpdateGrenadeThrow( CGlobalVars *globals, CBotCmd &cmd )
 		}
 		// Source samples eye angles at emission, after releasing the pin.
 		cmd.viewangles = m_Grenade.aim;
-		if ( m_Grenade.coverCrouch ) cmd.buttons |= IN_DUCK;
 		return true;
 	}
 
-	const AgPBGameMode mode = AgPB_GameMode();
-	// CS-EBOT uses the same human grenade decisions in ZM and ZE.
-	const bool infection = AgPB_IsInfectionMode( mode );
 	const bool enabled = !AgPBWeaponSelect::KnifeOnly() && m_bAutonomous && m_bCombatEnabled && agpb_combat.GetBool() &&
-		( mode == AgPB_MODE_NORMAL || ( infection && AgPB_ZRRoleForUserId( m_pInfo->GetUserID() ) == AgPBZRRole::Human ) );
-	if ( enabled && mode == AgPB_MODE_NORMAL ) RefreshTaskPlan( globals );
+		AgPB_ZRRoleForUserId( m_pInfo->GetUserID() ) == AgPBZRRole::Human;
 	const AgPBTask &task = m_Tasks.Current();
 	unsigned int leg = 0, next = 0;
 	CAgPBWaypoints &waypoints = BotWaypoints();
 	waypoints.IsConnected( RouteNode( m_iRouteIndex - 1 ), RouteNode( m_iRouteIndex ), &leg );
 	waypoints.IsConnected( RouteNode( m_iRouteIndex ), RouteNode( m_iRouteIndex + 1 ), &next );
 	const AgPBPath *node = waypoints.Get( RouteNode( m_iRouteIndex ) );
-	const unsigned int routeActionFlags = AgPB_WP_LADDER | AgPB_WP_LIFT |
-		( mode == AgPB_MODE_ZE ? AgPB_WP_TRANSPORT | AgPB_WP_USEBUTTON : 0 );
+	const unsigned int routeActionFlags = AgPB_WP_LADDER | AgPB_WP_LIFT | AgPB_WP_TRANSPORT | AgPB_WP_USEBUTTON;
 	const bool available = enabled &&
 		!AgPB_IsRoundFrozen() && !m_Ladder.Active() && !m_bPendingJumpLaunch &&
 		( GetNetVarInt( "m_fFlags" ) & ( FL_ONGROUND | FL_FROZEN | FL_BASEVELOCITY ) ) == FL_ONGROUND &&
 		GetNetVarInt( "movetype" ) == MOVETYPE_WALK && GetNetVarInt( "m_nWaterLevel" ) < 2 &&
 		( ( leg | next ) & AgPB_PATH_JUMP ) == 0 &&
 		( node == NULL || ( node->flags & routeActionFlags ) == 0 ) &&
-		task.desire < AgPBTaskPriority::Objective &&
-		( task.id != AgPBTaskId::SeekCover || CanThrowFromCover( now ) ) &&
 		( task.deadline <= 0.0f || now < task.deadline ) &&
 		task.id != AgPBTaskId::DestroyBreakable &&
-		( !infection || !m_ZM.retreating ) &&
-		( mode != AgPB_MODE_ZE || !IsRidingTransport() );
+		!m_ZE.retreating && !IsRidingTransport();
 	if ( !available )
 	{
 		if ( m_Grenade.phase != GrenadePhase::Idle ) finish( "interrupted" );
@@ -305,12 +280,11 @@ bool CAgPB::UpdateGrenadeThrow( CGlobalVars *globals, CBotCmd &cmd )
 
 	if ( m_Grenade.phase == GrenadePhase::Idle )
 	{
-		if ( !PlanGrenadeThrow( globals, infection ) ) return false;
+		if ( !PlanGrenadeThrow( globals ) ) return false;
 		weapon = HandleToEdict( m_Grenade.weapon );
 	}
 	edict_t *enemy = HandleToEdict( m_Grenade.enemy );
-	const bool validEnemy = infection ? ZMPlayer( enemy, AgPBZRRole::Zombie, m_Grenade.userId ) != NULL :
-		IsCombatEnemy( enemy, m_Grenade.userId );
+	const bool validEnemy = ZEPlayer( enemy, AgPBZRRole::Zombie, m_Grenade.userId ) != NULL;
 	if ( now >= m_Grenade.deadline || !GrenadeOwnedBy( weapon, m_pEdict ) || !validEnemy )
 	{
 		finish( "cancelled" );
@@ -327,11 +301,6 @@ bool CAgPB::UpdateGrenadeThrow( CGlobalVars *globals, CBotCmd &cmd )
 	const bool checkArc = now >= m_Grenade.nextAim;
 	if ( checkArc )
 	{
-		if ( task.id == AgPBTaskId::SeekCover && !CoverGrenadeThreatHidden( enemy ) )
-		{
-			finish( "cover-throw-blocked" );
-			return false;
-		}
 		Vector effect;
 		float padding;
 		if ( !GrenadeLandingSafe( globals, m_Grenade.landing, m_Grenade.safetyRadius ) ||
@@ -358,8 +327,6 @@ bool CAgPB::UpdateGrenadeThrow( CGlobalVars *globals, CBotCmd &cmd )
 	{
 		cmd.viewangles = m_Grenade.aim;
 		cmd.buttons |= IN_ATTACK;
-		m_Grenade.coverCrouch = task.id == AgPBTaskId::SeekCover &&
-			( GetNetVarInt( "m_fFlags" ) & FL_DUCKING ) != 0;
 		m_Grenade.phase = GrenadePhase::Prime;
 		m_pszGrenadeState = "pin";
 	}

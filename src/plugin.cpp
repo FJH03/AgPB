@@ -25,7 +25,6 @@
 #include "menu.h"
 #include "wpdraw.h"
 #include "wpedit.h"
-#include "objectives.h"
 
 AgPBPlugin g_AgPBPlugin;
 
@@ -37,7 +36,6 @@ SH_DECL_HOOK1_void(IServerGameClients, SetCommandClient, SH_NOATTRIB, 0, int);
 SH_DECL_HOOK2(IVEngineServer, UserMessageBegin, SH_NOATTRIB, 0, bf_write *, IRecipientFilter *, int);
 SH_DECL_HOOK5_void(IVEngineServer, PlaybackTempEntity, SH_NOATTRIB, 0, IRecipientFilter &, float, const void *, const SendTable *, int);
 #endif
-SH_DECL_HOOK1_void(ConCommand, Dispatch, SH_NOATTRIB, 0, const CCommand &);
 
 IServerGameDLL *server = NULL;
 IServerGameClients *gameclients = NULL;
@@ -57,7 +55,6 @@ IPhysicsSurfaceProps *AgPB_SurfaceProps() { return g_SurfaceProps; }
 static CAgPBManager g_Bots;
 static int g_CommandClientSlot = -1;
 static IGameEventManager2 *g_GameEvents = NULL;
-static ConCommand *g_ChatCommands[2] = {};
 static bool g_RoundFrozen = false;
 static AgPBPurchaseRound g_PurchaseRound;
 static unsigned int g_AgentMapSerial = 1;
@@ -85,9 +82,9 @@ public:
 		{
 			g_RoundFrozen = true;
 			AdvancePurchaseRound();
+			AgPB_ResetRouteIO();
 			g_PurchaseRound.freeze = true;
 			AgPB_ZRRoundStart();
-			BotObjectives().OnRoundStart();
 			g_Bots.ResetAllTasks( "round-start" );
 		}
 		else if ( Q_strcmp( name, "round_freeze_end" ) == 0 )
@@ -104,28 +101,8 @@ public:
 			g_RoundFrozen = true;
 			g_PurchaseRound.active = false;
 			g_PurchaseRound.freeze = false;
-			g_PurchaseRound.lastWinner = event->GetInt( "winner" );
+
 			g_Bots.ResetAllTasks( "round-end" );
-		}
-		else if ( Q_strcmp( name, "weapon_fire" ) == 0 || Q_strcmp( name, "player_footstep" ) == 0 )
-		{
-			if ( engine == NULL || playerinfomanager == NULL || gpGlobals == NULL || g_RoundFrozen ) return;
-			const int userId = event->GetInt( "userid" );
-			edict_t *source = NULL;
-			IPlayerInfo *info = NULL;
-			for ( int i = 1; i <= gpGlobals->maxClients; ++i )
-			{
-				edict_t *candidate = engine->PEntityOfEntIndex( i );
-				if ( candidate == NULL || candidate->IsFree() ) continue;
-				IPlayerInfo *player = playerinfomanager->GetPlayerInfo( candidate );
-				if ( player != NULL && player->IsConnected() && player->GetUserID() == userId )
-				{ source = candidate; info = player; break; }
-			}
-			if ( source == NULL || info == NULL ) return;
-			const Vector snapshot = info->GetAbsOrigin();
-			const bool shot = Q_strcmp( name, "weapon_fire" ) == 0;
-			for ( int i = 0; i < g_Bots.Count(); ++i )
-				g_Bots.Get( i )->OnPerceptionEvent( source, snapshot, gpGlobals->curtime, shot ? 1400.0f : 600.0f, shot ? 4.0f : 2.5f );
 		}
 		else AgPB_OnCommunicationEvent( event );
 	}
@@ -258,10 +235,9 @@ static void Cmd_List( const CCommand &args )
 static void Cmd_ModeStatus( const CCommand &args )
 {
 	const char *map = gpGlobals != NULL ? STRING( gpGlobals->mapname ) : "";
-	META_CONPRINTF( "[AgPB] mode requested=%s effective=%s zr=%s map=%s map_profile=%s\n",
-	                AgPB_RequestedGameMode(), AgPB_GameModeName( AgPB_GameMode() ),
+	META_CONPRINTF( "[AgPB] mode effective=ze zr=%s map=%s before_first_infection=%d\n",
 	                AgPB_IsZRAvailable() ? "available" : "unavailable",
-	                map != NULL && map[0] != '\0' ? map : "unknown", AgPB_GameModeName( AgPB_MapInfectionMode() ) );
+	                map != NULL && map[0] != '\0' ? map : "unknown", AgPB_ZRIsBeforeFirstInfection() ? 1 : 0 );
 }
 
 static void Cmd_SetTeam( const CCommand &args )
@@ -1495,7 +1471,38 @@ static void Cmd_ObstacleEntity( const CCommand &args )
 		META_CONPRINTF( "[AgPB] usage: agpb_obstacle_entity <targetname>\n" );
 		return;
 	}
-	g_Bots.ReportNamedObstacle( args.Arg( 1 ) );
+	const char *name = args.Arg( 1 );
+	g_Bots.ReportNamedObstacle( name );
+	// Logical entities can lack edicts, and multiple brushes can share a name.
+	const auto &io = AgPB_RouteIO();
+	for ( int id = 0; id < int( io.incoming.size() ); ++id )
+	{
+		const auto &entity = io.entities[id];
+		if ( V_stricmp( entity.name.c_str(), name ) ) continue;
+		const char *effect = entity.effect == AgPBIO::EffectKind::Departure ? "departure" :
+		                     entity.effect == AgPBIO::EffectKind::Hazard ? "hazard-enable" :
+		                     entity.effect == AgPBIO::EffectKind::Passage ? "passage" : "other";
+		META_CONPRINTF( "[AgPB] BSP %s hammer=%d effect=%s inputs=%d controls=%d\n", entity.type.c_str(),
+		                entity.hammer, effect, int( io.incoming[id].size() ), int( io.Controls( id ).size() ) );
+		for ( const auto &edge : io.incoming[id] )
+		{
+			const auto &sender = io.entities[edge.source];
+			const auto &out = sender.outputs[edge.output];
+			META_CONPRINTF( "[AgPB]   <- %s %s hammer=%d %s -> %s delay=%.2f\n", sender.type.c_str(),
+			                sender.name.c_str(), sender.hammer, out.event.c_str(), out.input.c_str(), out.delay );
+		}
+		for ( const auto &control : io.Controls( id ) )
+		{
+			const auto &source = io.entities[control.source];
+			const auto *counter = control.counter >= 0 ? &io.entities[control.counter] : NULL;
+			const char *verb = control.action == AgPBIO::Action::Shoot ? "shoot" :
+			                   control.action == AgPBIO::Action::Use ? "use" : "touch";
+			META_CONPRINTF( "[AgPB]   %s %s hammer=%d steps=%d delay=%.2f counter=%s max=%.2f%s\n",
+			                verb, source.name.c_str(), source.hammer, control.steps, control.delay,
+			                counter ? counter->name.c_str() : "-", counter ? counter->maximum : 0,
+			                control.conditional ? " conditional" : "" );
+		}
+	}
 }
 
 static ConCommand agpb_obstacle_entity_cmd( "agpb_obstacle_entity", Cmd_ObstacleEntity,
@@ -1550,7 +1557,7 @@ static void Cmd_BotAuto( const CCommand &args )
 		if ( all || i == V_atoi( args.Arg( 1 ) ) )
 		{
 			g_Bots.Get( i )->SetAutonomous( enabled );
-			META_CONPRINTF( "[AgPB] %s: normal tasks %s\n", g_Bots.Get( i )->Name(), enabled ? "enabled" : "disabled" );
+			META_CONPRINTF( "[AgPB] %s: ZE tasks %s\n", g_Bots.Get( i )->Name(), enabled ? "enabled" : "disabled" );
 		}
 }
 
@@ -1719,10 +1726,10 @@ static void Cmd_AgentState( const CCommand &args )
 {
 	if ( args.ArgC() != 1 ) { META_CONPRINTF( "[AgPB] usage: agpb_agent_state\n" ); return; }
 	const char *map = gpGlobals != NULL ? STRING( gpGlobals->mapname ) : "";
-	META_CONPRINTF( "[AgPB agent] v=1 map=%s mapserial=%u round=%u bots=%d combat_override=%d chat_override=%d\n",
+	META_CONPRINTF( "[AgPB agent] v=1 map=%s mapserial=%u round=%u bots=%d combat_override=%d\n",
 		map != NULL && map[0] != '\0' ? map : "unknown", AgPB_MapSerial(),
-		BotObjectives().Snapshot().roundEpoch, g_Bots.Count(),
-		AgPB_AgentCombatOverrideEnabled() ? 1 : 0, AgPB_AgentChatOverrideEnabled() ? 1 : 0 );
+		g_PurchaseRound.epoch, g_Bots.Count(),
+		AgPB_AgentCombatOverrideEnabled() ? 1 : 0 );
 	for ( int i = 0; i < g_Bots.Count(); ++i ) g_Bots.Get( i )->ReportAgentIntent();
 }
 
@@ -1737,7 +1744,7 @@ static void Cmd_AgentIntent( const CCommand &args )
 	unsigned int mapSerial, round, userId;
 	if ( !ReadAgentUnsigned( args.Arg( 1 ), mapSerial ) || !ReadAgentUnsigned( args.Arg( 2 ), round ) ||
 	     !ReadAgentUnsigned( args.Arg( 3 ), userId ) || userId == 0 ||
-	     mapSerial != AgPB_MapSerial() || round != BotObjectives().Snapshot().roundEpoch )
+	     mapSerial != AgPB_MapSerial() || round != g_PurchaseRound.epoch )
 	{
 		META_CONPRINTF( "[AgPB] agent intent rejected: invalid or stale map/round/user scope; query agpb_agent_state\n" ); return;
 	}
@@ -1772,38 +1779,17 @@ static void Cmd_AgentIntent( const CCommand &args )
 	bot->ReportAgentIntent();
 }
 
-static void Cmd_Objectives( const CCommand &args )
-{
-	const AgPBObjectiveSnapshot &world = BotObjectives().Snapshot();
-	META_CONPRINTF( "[AgPB] objectives: map-flags=%d round=%u sites=%d rescues=%d hostages=%d bomb-state=%d bomb-ent=%d owner=%d pos=%s (%.1f %.1f %.1f) blow-time=%.2f bomb-radius=%.1f radius-source=%s planted-observed=%d\n",
-		world.mapFlags, world.roundEpoch, world.bombSites.Count(), world.rescueZones.Count(), world.hostages.Count(),
-		(int)world.bomb.state, NetVar_HandleEntry( world.bomb.handle ), NetVar_HandleEntry( world.bomb.owner ),
-		world.bomb.positionKnown ? "known" : "unknown", world.bomb.position.x, world.bomb.position.y,
-		world.bomb.position.z, world.bomb.blowTimeKnown ? world.bomb.blowTime : -1.0f,
-		world.bombBlastRadiusKnown ? world.bombBlastRadius : -1.0f,
-		AgPB_BombRadiusSourceName( world.bombRadiusSource ), world.bomb.plantedObserved ? 1 : 0 );
-	for ( int i = 0; i < world.hostages.Count(); ++i )
-	{
-		const AgPBObjectiveHostage &h = world.hostages[i];
-		META_CONPRINTF( "[AgPB] hostage ent=%d alive=%s rescued=%s leader=%s/%d pos=(%.1f %.1f %.1f)\n",
-			NetVar_HandleEntry( h.handle ), h.aliveKnown ? ( h.alive ? "yes" : "no" ) : "unknown",
-			h.rescuedKnown ? ( h.rescued ? "yes" : "no" ) : "unknown", h.leaderKnown ? "known" : "unknown",
-			NetVar_HandleEntry( h.leader ), h.position.x, h.position.y, h.position.z );
-	}
-}
-
-static ConCommand agpb_bot_auto_cmd( "agpb_bot_auto", Cmd_BotAuto, "Enable normal-mode task autonomy: <idx|all> [0|1].", FCVAR_GAMEDLL );
+static ConCommand agpb_bot_auto_cmd( "agpb_bot_auto", Cmd_BotAuto, "Enable ZE task autonomy: <idx|all> [0|1].", FCVAR_GAMEDLL );
 static ConCommand agpb_bot_tasks_cmd( "agpb_bot_tasks", Cmd_BotTasks, "Show active and suspended tasks: [idx|all].", FCVAR_GAMEDLL );
 static ConCommand agpb_bot_info_cmd( "agpb_bot_info", Cmd_BotInfo, "Read-only bot lifecycle and submitted-command snapshot: [idx|all].", FCVAR_GAMEDLL );
 static ConCommand agpb_bot_clearance_cmd( "agpb_bot_clearance", Cmd_BotClearance, "Read-only obstacle clearance and submitted-command snapshot: [idx|all].", FCVAR_GAMEDLL );
-static ConCommand agpb_bot_combat_cmd( "agpb_bot_combat", Cmd_BotCombat, "Enable local normal-mode combat: <idx|all> [0|1].", FCVAR_GAMEDLL );
+static ConCommand agpb_bot_combat_cmd( "agpb_bot_combat", Cmd_BotCombat, "Enable local ZE combat: <idx|all> [0|1].", FCVAR_GAMEDLL );
 static ConCommand agpb_bot_combat_info_cmd( "agpb_bot_combat_info", Cmd_BotCombatInfo, "Read-only enemy selection, visibility, aim and combat command snapshot: [idx|all].", FCVAR_GAMEDLL );
 static ConCommand agpb_bot_weapon_info_cmd( "agpb_bot_weapon_info", Cmd_BotWeaponInfo, "Read-only owned inventory and CUserCmd weapon-selection state: [idx|all].", FCVAR_GAMEDLL );
 static ConCommand agpb_bot_buy_info_cmd( "agpb_bot_buy_info", Cmd_BotBuyInfo, "Read-only bot purchases: [idx|all].", FCVAR_GAMEDLL );
-static ConCommand agpb_bot_difficulty_cmd( "agpb_bot_difficulty", Cmd_BotDifficulty, "Set SyPB normal-mode difficulty: <idx|all> <0..4>.", FCVAR_GAMEDLL );
+static ConCommand agpb_bot_difficulty_cmd( "agpb_bot_difficulty", Cmd_BotDifficulty, "Set SyPB ZE difficulty: <idx|all> <0..4>.", FCVAR_GAMEDLL );
 static ConCommand agpb_agent_state_cmd( "agpb_agent_state", Cmd_AgentState, "Read current agent map/round scope, bot identities and bounded intent leases.", FCVAR_GAMEDLL );
 static ConCommand agpb_agent_intent_cmd( "agpb_agent_intent", Cmd_AgentIntent, "Submit bounded waypoint intent in current map/round scope; query agpb_agent_state first.", FCVAR_GAMEDLL );
-static ConCommand agpb_objectives_cmd( "agpb_objectives", Cmd_Objectives, "Read-only normal objective snapshot.", FCVAR_GAMEDLL );
 
 static ConCommand agpb_add_cmd( "agpb_add", Cmd_Add,
                                 "Create an AgPB bot. [team]", FCVAR_GAMEDLL );
@@ -1814,7 +1800,7 @@ static ConCommand agpb_kick_cmd( "agpb_kick", Cmd_Kick,
 static ConCommand agpb_list_cmd( "agpb_list", Cmd_List,
                                  "List all AgPB bots.", FCVAR_GAMEDLL );
 static ConCommand agpb_mode_status_cmd( "agpb_mode_status", Cmd_ModeStatus,
-                                        "Show the current AgPB profile and ZR availability.", FCVAR_GAMEDLL );
+                                        "Show the ZE and ZR bridge status.", FCVAR_GAMEDLL );
 static ConCommand agpb_bot_team_cmd( "agpb_bot_team", Cmd_SetTeam,
                                  "Switch a bot's team: agpb_bot_team <idx> <1=spec|2=T|3=CT>", FCVAR_GAMEDLL );
 static ConCommand agpb_netlist_cmd( "agpb_netlist", Cmd_NetList,
@@ -1932,18 +1918,12 @@ bool AgPBPlugin::Load( PluginId id, ISmmAPI *ismm, char *error, size_t maxlen, b
 	if ( !g_GameEvents->AddListener( &g_RoundListener, "round_start", true ) ||
 	     !g_GameEvents->AddListener( &g_RoundListener, "round_freeze_end", true ) ||
 	     !g_GameEvents->AddListener( &g_RoundListener, "round_end", true ) ||
-	     !g_GameEvents->AddListener( &g_RoundListener, "weapon_fire", true ) ||
-	     !g_GameEvents->AddListener( &g_RoundListener, "player_footstep", true ) )
+	     !g_GameEvents->AddListener( &g_RoundListener, "player_radio", true ) )
 	{
 		g_GameEvents->RemoveListener( &g_RoundListener );
 		Q_strncpy( error, "could not register navigation round events", (int)maxlen );
 		return false;
 	}
-	const char *communicationEvents[] = { "player_say", "player_radio", "player_death", "bomb_planted" };
-	for ( const char *event : communicationEvents )
-		if ( !g_GameEvents->AddListener( &g_RoundListener, event, true ) )
-			META_CONPRINTF( "[AgPB] communication event unavailable: %s\n", event );
-
 	g_SMAPI->AddListener( this, this );
 
 	// IServerPluginHelpers::ClientCommand 是唯一能让"服务端本地"执行客户端
@@ -1963,18 +1943,6 @@ bool AgPBPlugin::Load( PluginId id, ISmmAPI *ismm, char *error, size_t maxlen, b
 	const int radioIconHook = SH_ADD_HOOK_MEMFUNC( IVEngineServer, PlaybackTempEntity, engine, this, &AgPBPlugin::Hook_RadioTempEntity, false );
 	g_AgPBNativeRadioAudienceReady = radioMessageHook != 0 && radioIconHook != 0;
 #endif
-	g_ChatCommands[0] = icvar->FindCommand( "say" );
-	g_ChatCommands[1] = icvar->FindCommand( "say_team" );
-	for ( ConCommand *command : g_ChatCommands )
-		if ( command != NULL )
-		{
-			SH_ADD_HOOK_MEMFUNC( ConCommand, Dispatch, command, this, &AgPBPlugin::Hook_ChatDispatch, false );
-			SH_ADD_HOOK_MEMFUNC( ConCommand, Dispatch, command, this, &AgPBPlugin::Hook_ChatDispatchPost, true );
-		}
-	if ( g_ChatCommands[0] == NULL || g_ChatCommands[1] == NULL )
-		META_CONPRINTF( "[AgPB] chat command hooks unavailable: say=%d say_team=%d\n",
-			g_ChatCommands[0] != NULL, g_ChatCommands[1] != NULL );
-
 	g_pCVar = icvar;
 	ConVar_Register( 0, &s_BaseAccessor );
 
@@ -2026,13 +1994,6 @@ bool AgPBPlugin::Unload( char *error, size_t maxlen )
 	SH_REMOVE_HOOK_MEMFUNC( IVEngineServer, PlaybackTempEntity, engine, this, &AgPBPlugin::Hook_RadioTempEntity, false );
 	SH_REMOVE_HOOK_MEMFUNC( IVEngineServer, UserMessageBegin, engine, this, &AgPBPlugin::Hook_RadioMessage, false );
 #endif
-	for ( ConCommand *&command : g_ChatCommands )
-		if ( command != NULL )
-		{
-			SH_REMOVE_HOOK_MEMFUNC( ConCommand, Dispatch, command, this, &AgPBPlugin::Hook_ChatDispatchPost, true );
-			SH_REMOVE_HOOK_MEMFUNC( ConCommand, Dispatch, command, this, &AgPBPlugin::Hook_ChatDispatch, false );
-			command = NULL;
-		}
 	AgPB_ResetCommunications();
 
 	g_Bots.RemoveAll();
@@ -2064,13 +2025,13 @@ void AgPBPlugin::OnLevelShutdown()
 	if ( ++g_AgentMapSerial == 0 ) g_AgentMapSerial = 1;
 	AgPB_ResetGameMode();
 	AgPB_ResetCommunications();
-	BotObjectives().Reset();
 	g_RoundFrozen = false;
 	g_PurchaseRound.active = false;
 	g_PurchaseRound.freeze = false;
 	g_PurchaseRound.liveAt = 0.0f;
-	g_PurchaseRound.lastWinner = 0;
+
 	// 换图会销毁所有 edict，先清掉本地记录，避免悬挂指针。
+	AgPB_ResetRouteIO();
 	g_Bots.RemoveAll();
 }
 
@@ -2080,7 +2041,7 @@ void AgPBPlugin::Hook_GameFrame( bool simulating )
 		return;
 
 	if ( AgPB_UpdateGameMode() )
-		g_Bots.ResetAllTasks( "mode" );
+		g_Bots.ResetAllTasks( "zr-availability" );
 
 	if ( !simulating )
 		return;
@@ -2107,7 +2068,6 @@ void AgPBPlugin::Hook_GameFrame( bool simulating )
 		return;
 
 	g_Bots.ThinkAll( gpGlobals );
-	AgPB_UpdateIdleChat( gpGlobals->curtime );
 }
 
 void AgPBPlugin::Hook_ClientDisconnect( edict_t *pEntity )
@@ -2200,15 +2160,3 @@ void AgPBPlugin::Hook_RadioTempEntity( IRecipientFilter &, float delay, const vo
 	RETURN_META( MRES_IGNORED );
 }
 #endif
-
-void AgPBPlugin::Hook_ChatDispatch( const CCommand &args )
-{
-	AgPB_BeginChatDispatch( V_stricmp( args.Arg( 0 ), "say_team" ) == 0 );
-	RETURN_META( MRES_IGNORED );
-}
-
-void AgPBPlugin::Hook_ChatDispatchPost( const CCommand & )
-{
-	AgPB_EndChatDispatch();
-	RETURN_META( MRES_IGNORED );
-}

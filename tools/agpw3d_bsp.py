@@ -67,16 +67,28 @@ def _lzma(data, expected, label):
     dictionary = struct.unpack_from("<I", data, 13)[0]
     if dictionary > _MAX_LUMP_SIZE:
         raise BSPError(f"{label}: LZMA dictionary exceeds preview memory limit")
-    filters = [{"id": lzma.FILTER_LZMA1, "dict_size": max(dictionary, 4096),
-                "lc": prop % 9, "lp": (prop // 9) % 5, "pb": prop // 45}]
+    # Source can omit the end marker. Supply the declared output size to
+    # liblzma via the .lzma header so it stops at the correct coding boundary.
+    # A raw decoder can turn the final range-coder bits into an extra byte.
+    def decode(size, limit):
+        decoder = lzma.LZMADecompressor(format=lzma.FORMAT_ALONE)
+        decoder.decompress(data[12:17] + struct.pack("<Q", size))
+        result = decoder.decompress(compressed, max_length=limit)
+        if len(result) != actual:
+            raise BSPError(f"{label}: decompressed length {len(result)} != {actual}")
+        if not decoder.eof or decoder.unused_data:
+            raise BSPError(f"{label}: incomplete LZMA stream or trailing data")
+        return result
+
     try:
-        decoder = lzma.LZMADecompressor(format=lzma.FORMAT_RAW, filters=filters)
-        result = decoder.decompress(compressed, max_length=actual + 1)
-    except (lzma.LZMAError, ValueError) as exc:
-        raise BSPError(f"{label}: LZMA decompression failed: {exc}") from exc
-    if len(result) != actual:
-        raise BSPError(f"{label}: decompressed length {len(result)} != {actual}")
-    return result
+        return decode(actual, max(1, actual))
+    except lzma.LZMAError:
+        # Some packers include an explicit end marker. In this form the
+        # decoder must see that marker and still produce exactly 'actual'.
+        try:
+            return decode(0xffffffffffffffff, actual + 1)
+        except lzma.LZMAError as exc:
+            raise BSPError(f"{label}: LZMA decompression failed: {exc}") from exc
 
 
 class _BSP:

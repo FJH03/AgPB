@@ -8,14 +8,14 @@
 
 需要 Python 3.10 或更新版本，以及支持 WebGL 的现代浏览器。Python 仅使用标准库；界面依赖的 Three.js 已随工具附带，运行时无需安装 npm 包或联网下载资源。
 
-双击 `agpw_view3d.bat` 后，在首页点击“导入 AGPW”选择任意 `.agpw` 文件。工具读取文件头中的地图名，通过 `gameinfo.txt` 的 GAME SearchPaths 查找 `maps/<地图名>.bsp`，包含标为 `game+download` 的下载目录；找不到就直接显示缺图错误，不自动加载 office 或其他默认地图。可在界面中反复导入文件来切换地图。默认游戏内容目录仍从仓库 `AGENTS.md` 的部署目标读取；也可用 `--game-dir` 指定。
+双击 `agpw_view3d.bat` 后，在首页点击“导入 AGPW”选择任意 `.agpw` 文件。工具读取文件头中的地图名，通过 `gameinfo.txt` 的 GAME SearchPaths 查找 `maps/<地图名>.bsp`，包含标为 `game+download` 的下载目录；找不到就直接显示缺图错误，不自动加载其他地图。可在界面中反复导入文件来切换地图。默认游戏内容目录仍从仓库 `AGENTS.md` 的部署目标读取；也可用 `--game-dir` 指定。
 
 把 `.agpw` 文件拖到启动器，或在命令行显式传入文件，也可以直接打开对应场景。
 
 ```powershell
 py -B tools/agpw_view3d.py
-py -B tools/agpw_view3d.py "D:\waypoints\cs_office.agpw"
-py -B tools/agpw_view3d.py "D:\waypoints\cs_office.agpw" --game-dir "O:\SteamLibrary\steamapps\common\czero-game-x64\cstrike"
+py -B tools/agpw_view3d.py "D:\waypoints\ze_melancholic_summer_c2.agpw"
+py -B tools/agpw_view3d.py "D:\waypoints\ze_melancholic_summer_c2.agpw" --game-dir "O:\SteamLibrary\steamapps\common\czero-game-x64\cstrike"
 ```
 
 可用 `--bsp <地图.bsp>` 显式指定地图。直接指定 `download/maps` 中的 BSP 时，工具沿用下载目录上层游戏的 `gameinfo.txt`。`--game-dir` 是包含 `gameinfo.txt`、模型资源和 `maps` 的游戏内容目录，不是插件目录。把工具复制到其他位置时，保留入口、`agpw3d_bsp.py`、`agpw3d_models.py`、`agpw3d_materials.py`、`agpw3d_document.py` 和整个 `agpw3d_web` 目录，并显式传入文件和游戏目录即可。
@@ -63,7 +63,7 @@ py -B tools/agpw_view3d.py "D:\waypoints\cs_office.agpw" --game-dir "O:\SteamLib
 ## 检查
 
 ```powershell
-py -B tools/agpw_view3d.py "D:\waypoints\cs_office.agpw" --stats
+py -B tools/agpw_view3d.py "D:\waypoints\ze_melancholic_summer_c2.agpw" --stats
 py -B -m unittest discover -s tools -p "test_agpw*.py"
 ```
 

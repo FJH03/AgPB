@@ -10,6 +10,7 @@
 #ifndef _INCLUDE_AGPB_OBSTACLE_H_
 #define _INCLUDE_AGPB_OBSTACLE_H_
 
+#include "ze_entity_io.h"
 #include "bot.h"
 
 struct AgPBObstacle
@@ -40,12 +41,55 @@ struct AgPBObstacle
 	const char *kind;
 };
 
+void AgPB_LoadRouteIO( IVEngineServer *server );
+void AgPB_ResetRouteIO();
+const AgPBIO::Graph &AgPB_RouteIO();
+bool AgPB_ButtonPressed( uintp handle );
+edict_t *AgPB_MapInstance( const BotEngineContext &ctx, int source );
+uintp AgPB_ShelterSweep( const BotEngineContext &ctx, const Vector &center, float radius );
+bool AgPB_SweepPassed( const BotEngineContext &ctx, uintp handle );
+bool AgPB_OutsideSweep( const BotEngineContext &ctx, uintp handle, const Vector &feet );
+
+struct AgPBRouteControl
+{
+	AgPBObstacle target;
+	AgPBIO::Action action;
+	int steps;
+	float delay;
+	int counter;
+	int source;
+};
+
+// A consumed trigger_once can disappear long before its doors open.
+bool AgPB_TimedDoorTrigger( const BotEngineContext &ctx, edict_t *self, edict_t *door,
+                            const Vector &point, uintp &trigger );
+
+// A missing floor must match an actual disabled brush below the failed foot sample.
+edict_t *AgPB_MissingFloor( const BotEngineContext &ctx, const Vector &from, const Vector &to );
+edict_t *AgPB_BlockedGate( const BotEngineContext &ctx, edict_t *self, const Vector &from,
+                           const Vector *points, int count, bool duck, Vector &blockedFrom, Vector &blockedTo,
+                           float &gateDistance, bool fullLink = false );
+bool AgPB_GateClosed( const BotEngineContext &ctx, edict_t *gate, const Vector &from,
+                       const Vector &to, bool duck, bool missingFloor = false );
+void AgPB_RouteControls( const BotEngineContext &ctx, edict_t *self, const Vector &eye,
+                         edict_t *gate, std::vector<AgPBRouteControl> &options, bool missingFloor = false );
+bool AgPB_InsideTeleport( const BotEngineContext &ctx, ICollideable *trigger, const Vector &from, const Vector &to );
+ICollideable *AgPB_TeleportAt( const BotEngineContext &ctx, const Vector &point );
+
+// Only clip the gates controlled by the switch whose sight line is closing.
+struct AgPBRouteSpan { Vector from, to; };
+edict_t *AgPB_StageGate( const BotEngineContext &ctx, int source, const std::vector<AgPBRouteSpan> &spans,
+                          bool duck, AgPBRouteSpan &blocked );
+void AgPB_AttemptedControl( uintp handle, float delay );
+
 // Refresh identity, geometry and readable breakability properties each tick.
 void AgPB_ClassifyObstacle( const BotEngineContext &ctx, edict_t *entity, AgPBObstacle &result,
-                            int durableBrushHealthLimit = 0 );
+                            int durableBrushHealthLimit = 0, edict_t *shooter = NULL );
+bool AgPB_UseAimClear( const BotEngineContext &ctx, edict_t *self, edict_t *target,
+                        const Vector &eye, const Vector &point );
 // Strict bullet line of sight: first hit must be the specified entity.
 bool AgPB_ObstacleAimClear( const BotEngineContext &ctx, edict_t *self, edict_t *target,
-                            const Vector &eye, const Vector &point );
+                            const Vector &eye, const Vector &point, bool forecast = false );
 // SDK-style short ray / fallback hull; first hit must remain this target.
 bool AgPB_ObstacleMeleeClear( const BotEngineContext &ctx, edict_t *self, edict_t *target,
                             const Vector &eye, const Vector &point );

@@ -2,6 +2,7 @@
  * AgPB - bot 生命周期、队伍切换与底层命令注入。
  */
 
+#include <climits>
 #include <cstdio>
 #include <tier1/KeyValues.h>
 #include <tier1/strtools.h>
@@ -24,7 +25,6 @@
 #include "bot.h"
 #include "waypoint.h"
 #include "obstacle.h"
-#include "objectives.h"
 #include "route_control.h"
 #include "movement_control.h"
 #include "transport.h"
@@ -38,12 +38,6 @@ extern IFileSystem *filesystem;
 extern IServerGameClients *gameclients;
 extern CGlobalVars *gpGlobals;
 extern bool AgPB_IsRoundFrozen();
-
-// 蹲守时长（秒，随机区间）；EBot/SyPB 是 35~60 秒，这里默认短一点方便测试
-ConVar agpb_camp_min( "agpb_camp_min", "8", FCVAR_GAMEDLL,
-                      "Min seconds a bot camps at a CAMP waypoint." );
-ConVar agpb_camp_max( "agpb_camp_max", "20", FCVAR_GAMEDLL,
-                      "Max seconds a bot camps at a CAMP waypoint." );
 
 static ConVar agpb_obstacle_debug( "agpb_obstacle_debug", "0", FCVAR_GAMEDLL,
                                   "Log path obstacle changes using Source ZBot-style volume probes." );
@@ -136,9 +130,7 @@ CAgPB::CAgPB()
 	m_bWasAlive = false;
 	m_uObservedTaskToken = m_uRouteTaskToken = 0;
 	m_flNextTaskPlan = m_flTaskActionStarted = m_flNextTaskUse = 0.0f;
-	m_uLastTaskUseHandle = m_uDeclinedObjectiveHandle = (uintp)INVALID_EHANDLE_INDEX;
-	m_flObjectiveRetryAfter = 0.0f;
-	ResetBombEscape();
+	m_uLastTaskUseHandle = (uintp)INVALID_EHANDLE_INDEX;
 	ClearBreakable();
 	m_bRoam = false;
 	m_flNextRoamTime = 0.0f;
@@ -297,10 +289,9 @@ void CAgPB::TryJoinTeam( float flCurTime )
 		return;
 
 	const int iCurTeam = m_pInfo->GetTeamIndex();
-	const AgPBGameMode mode = AgPB_GameMode();
 	// Once initial team/class selection is complete, ZR owns infection team changes.
 	// An explicit AgPB team request clears m_bClassRequested before retrying.
-	if ( m_bClassRequested && AgPB_IsPlayingTeam( iCurTeam ) && AgPB_IsInfectionMode( mode ) )
+	if ( m_bClassRequested && AgPB_IsPlayingTeam( iCurTeam ) )
 		return;
 
 	if ( iCurTeam == m_iTeam )
@@ -361,12 +352,11 @@ void CAgPB::Think( CGlobalVars *pGlobals )
 
 	// Observe joining and spectating before our requested-team retry. ZR owns
 	// faction transitions between active teams, including aboard a carrier.
-	const AgPBGameMode mode = AgPB_GameMode();
 	const int previousTeam = m_pInfo != NULL ? m_pInfo->GetTeamIndex() : 0;
-	if ( AgPB_TeamChangeResetsTasks( mode, m_iObservedTeam, previousTeam ) ) ResetTaskSystem( "team-change" );
+	if ( AgPB_TeamChangeResetsTasks( m_iObservedTeam, previousTeam ) ) ResetTaskSystem( "team-change" );
 	TryJoinTeam( pGlobals->curtime );
 	m_iObservedTeam = m_pInfo != NULL ? m_pInfo->GetTeamIndex() : 0;
-	if ( AgPB_TeamChangeResetsTasks( mode, previousTeam, m_iObservedTeam ) ) ResetTaskSystem( "team-change" );
+	if ( AgPB_TeamChangeResetsTasks( previousTeam, m_iObservedTeam ) ) ResetTaskSystem( "team-change" );
 
 	// 即使 bot 处于死亡/未出生状态，也必须每 tick 调用一次
 	// RunPlayerMove()：武器逻辑、动画与 PostThink 都挂在
@@ -387,11 +377,8 @@ void CAgPB::Think( CGlobalVars *pGlobals )
 	}
 	else
 	{
-		if ( !m_bWasAlive || m_uKnifeSpawnRound != AgPB_PurchaseRound().epoch )
-			BeginKnifeSpawn( pGlobals->curtime );
-		if ( !m_bWasAlive && AgPB_IsInfectionMode( mode ) ) m_Purchases = AgPBPurchaseState();
+		if ( !m_bWasAlive ) m_Purchases = AgPBPurchaseState();
 		m_bWasAlive = true;
-		if ( m_bAutonomous && mode == AgPB_MODE_NORMAL ) UpdateAutonomyEmotions( pGlobals->curtime );
 		UpdatePurchases( pGlobals );
 		const bool frozen = AgPB_IsRoundFrozen() || ( GetNetVarInt( "m_fFlags" ) & FL_FROZEN ) != 0;
 		if ( m_Transport.waypoint >= 0 && m_Transport.deadline > 0.0f && frozen )
@@ -404,45 +391,27 @@ void CAgPB::Think( CGlobalVars *pGlobals )
 			m_Ladder.bestDistance = -1.0f;
 		}
 		UpdateAgentIntent( pGlobals );
-		Vector blockedWish( 0, 0, 0 );
 		const bool hadRoute = HasRoute();
 		const bool throwingGrenade = UpdateGrenadeThrow( pGlobals, cmd );
 		if ( throwingGrenade )
-		{
 			PauseCombatOwner( pGlobals );
-			ResetPropAvoidance();
-		}
-		else if ( m_bAutonomous && AgPB_IsInfectionMode( mode ) )
+		else if ( m_bAutonomous && m_AgentIntent.token == 0 )
 		{
-			m_vBlockedRouteWish.Init();
-			UpdateZombieMode( pGlobals, cmd );
+			UpdateZE( pGlobals, cmd );
 			UpdateIdleWeaponZoom( pGlobals, cmd );
-			blockedWish = m_vBlockedRouteWish;
 		}
-		else if ( m_Ladder.Active() || !UpdateCombat( pGlobals, cmd, blockedWish ) )
-		{
-			m_vBlockedRouteWish.Init();
+		else
 			UpdateTasks( pGlobals, cmd );
-			blockedWish = m_vBlockedRouteWish;
-			if ( HasRoute() && !m_Ladder.Active() && m_Tasks.Current().id != AgPBTaskId::SeekCover )
-				UpdateWeaponSelection( pGlobals, cmd, NULL, 0.0f, true );
-			UpdateIdleWeaponZoom( pGlobals, cmd );
-		}
-		else ResetPropAvoidance();
 		// Combat may own the aim and attack without replacing carrier movement.
 		if ( !DrivesTransportCommand( pGlobals->tickcount ) && !frozen &&
 		     m_uRouteTaskToken == m_Tasks.Current().token && m_uBreakTaskToken == 0 )
 			UpdateTransportRoute( pGlobals, cmd );
-		// Task posture survives every command owner, including the released
-		// target-loss frame, weapon selection and a route already cleared at camp.
 		ApplyTaskPosture( cmd );
-		if ( throwingGrenade || DrivesTransportCommand( pGlobals->tickcount ) || m_Ladder.Active() ||
-		     RecoverLadderAttachment( cmd, hadRoute, pGlobals->curtime ) )
-			ResetPlayerAvoidance();
-		else UpdatePlayerAvoidance( pGlobals, cmd, blockedWish );
+		if ( !throwingGrenade && !DrivesTransportCommand( pGlobals->tickcount ) && !m_Ladder.Active() )
+			RecoverLadderAttachment( cmd, hadRoute, pGlobals->curtime );
 
 		const AgPBTaskId idleTask = m_Tasks.Current().id;
-		if ( ( idleTask == AgPBTaskId::Normal || idleTask == AgPBTaskId::Pause ) &&
+		if ( ( idleTask == AgPBTaskId::Idle || idleTask == AgPBTaskId::Pause ) &&
 		     !HasRoute() && !m_Ladder.Active() && !throwingGrenade && !m_bHasVelOverride &&
 		     cmd.buttons == 0 && cmd.weaponselect == 0 &&
 		     cmd.forwardmove == 0.0f && cmd.sidemove == 0.0f && cmd.upmove == 0.0f &&
@@ -471,15 +440,12 @@ void CAgPB::Think( CGlobalVars *pGlobals )
 	float jumpPreviousMax = 0.0f;
 	const bool injectedJump = ApplyJumpLaunch( pGlobals, cmd, jumpPreviousMax );
 	if ( alive ) UpdateSilencer( pGlobals, cmd );
-	if ( alive ) UpdateRequestedWeaponDrop( pGlobals, cmd );
 	constexpr int weaponButtons = IN_ATTACK | IN_ATTACK2 | IN_RELOAD;
 	if ( alive && AgPBWeaponSelect::KnifeOnly() && ( cmd.buttons & weaponButtons ) != 0 )
 	{
 		uintp active;
 		edict_t *weapon = GetNetVarHandleValue( "m_hActiveWeapon", &active ) ? HandleToEdict( active ) : NULL;
-		const bool planting = m_Tasks.Current().id == AgPBTaskId::PlantBomb &&
-			weapon != NULL && V_stricmp( weapon->GetClassName(), "weapon_c4" ) == 0;
-		if ( !planting && ClassifyWeapon( weapon ) != AgPBWeaponSelect::Weapon::Knife )
+		if ( ClassifyWeapon( weapon ) != AgPBWeaponSelect::Weapon::Knife )
 			cmd.buttons &= ~weaponButtons;
 	}
 
@@ -489,10 +455,7 @@ void CAgPB::Think( CGlobalVars *pGlobals )
 		++m_uSubmittedAttackCommands;
 		m_iLastSubmittedAttackTick = cmd.tick_count;
 	}
-	const bool logStrafe = alive && CombatStrafeLogEnabled();
-	const Vector strafeStart = logStrafe ? m_pInfo->GetAbsOrigin() : vec3_origin;
 	m_pController->RunPlayerMove( &cmd );
-	if ( logStrafe ) ReportCombatStrafe( pGlobals, m_LastSubmittedCmd, strafeStart );
 	if ( agpb_weapons_debug.GetBool() && ( cmd.weaponselect != 0 || ( cmd.buttons & ( IN_ATTACK2 | IN_RELOAD ) ) != 0 ) )
 	{
 		uintp held = (uintp)INVALID_EHANDLE_INDEX;
@@ -555,12 +518,11 @@ void CAgPB::RouteReport( const char *pszFormat, ... ) const
 
 void CAgPB::ClearRoute()
 {
-	ResetPropAvoidance();
-	ResetPlayerAvoidance();
-	m_vBlockedRouteWish.Init();
 	ClearBreakable();
 	m_vecRoute.RemoveAll();
 	m_iRouteIndex = 0;
+	m_iWalkOffsetIndex = -1;
+	m_vWalkOffset.Init();
 	m_iGoalWaypoint = -1;
 	m_iRouteAllowedTransport = AgPB_AnyTransport;
 	m_flNextObstacleCheck = 0.0f;
@@ -611,24 +573,22 @@ void CAgPB::ClearBreakable()
 
 int CAgPB::BreakableBrushHealthLimit() const
 {
-	const AgPBGameMode mode = AgPB_GameMode();
-	if ( !m_bAutonomous || ( mode != AgPB_MODE_ZM && mode != AgPB_MODE_ZE ) ||
-	     m_ZM.task == 0 || m_uRouteTaskToken != m_ZM.task || !HasRoute() ) return 0;
+	if ( !m_bAutonomous ||
+	     m_ZE.task == 0 || m_uRouteTaskToken != m_ZE.task || !HasRoute() ) return 0;
 	const AgPBZRRole role = AgPB_ZRRoleForUserId( m_pInfo->GetUserID() );
 	// CS-EBOT CheckTouchEntity uses the exclusive 3000 HP limit.
 	if ( role == AgPBZRRole::Zombie ) return 3000;
-	return mode == AgPB_MODE_ZE && role == AgPBZRRole::Human && m_ZM.escaping ? 2001 : 0;
+	return role == AgPBZRRole::Human ? INT_MAX : 0;
 }
 
 bool CAgPB::BeginBreakable( const AgPBObstacle &obstacle, float now, bool crouch, bool explosive )
 {
 	const bool durable = !explosive && !obstacle.breakableCandidate && obstacle.durableBrush && BreakableBrushHealthLimit();
 	const bool shootable = explosive ? obstacle.explosiveCandidate : obstacle.breakableCandidate || durable;
-	const bool zombie = AgPB_IsInfectionMode( AgPB_GameMode() ) &&
-		AgPB_ZRRoleForUserId( m_pInfo->GetUserID() ) == AgPBZRRole::Zombie;
+	const bool zombie = AgPB_ZRRoleForUserId( m_pInfo->GetUserID() ) == AgPBZRRole::Zombie;
 	if ( !obstacle.found || !shootable || !obstacle.visible ||
 	     HandleToEdict( obstacle.handle ) == NULL ||
-	     ( zombie && obstacle.handle == m_ZM.ignoredBreakHandle ) ) return false;
+	     ( zombie && obstacle.handle == m_ZE.ignoredBreakHandle ) ) return false;
 	if ( explosive || ( !zombie && !obstacle.nearProbe ) )
 	{
 		CBotCmd selection;
@@ -711,14 +671,21 @@ bool CAgPB::TestWeapon( const char *name, bool only )
 	return true;
 }
 
+bool CAgPB::ZEFirearmReady( float now ) const
+{
+	uintp handle;
+	edict_t *active = GetNetVarHandleValue( "m_hActiveWeapon", &handle ) ? HandleToEdict( handle ) : NULL;
+	return active && ReadWeaponClip( active ) > 0 && AgPBWeaponSelect::Firearm( ClassifyWeapon( active ) ) &&
+		GetNetVarFloat( "m_flNextAttack" ) <= now;
+}
+
 edict_t *CAgPB::SelectBreakableWeapon( CBotCmd &cmd, bool allowKnife, bool longRange ) const
 {
 	uintp handle;
 	edict_t *active = GetNetVarHandleValue( "m_hActiveWeapon", &handle ) ? HandleToEdict( handle ) : NULL;
 	const BotNetVar *weapons = FindNetVar( "m_hMyWeapons" );
 	void *base = NetVarBase();
-	const bool knifeOnly = AgPBWeaponSelect::KnifeOnly() || ( AgPB_IsInfectionMode( AgPB_GameMode() ) &&
-		AgPB_ZRRoleForUserId( m_pInfo->GetUserID() ) == AgPBZRRole::Zombie );
+	const bool knifeOnly = AgPBWeaponSelect::KnifeOnly() || ( AgPB_ZRRoleForUserId( m_pInfo->GetUserID() ) == AgPBZRRole::Zombie );
 	if ( allowKnife && IsObstacleKnife( active ) ) return active;
 	const auto suitable = [longRange, knifeOnly]( edict_t *weapon )
 	{
@@ -791,7 +758,12 @@ bool CAgPB::UpdateBreakable( CGlobalVars *globals, CBotCmd &cmd )
 	}
 	edict_t *target = HandleToEdict( m_uBreakHandle );
 	AgPBObstacle current;
-	AgPB_ClassifyObstacle( m_Ctx, target, current, m_bBreakDurableBrush ? BreakableBrushHealthLimit() : 0 );
+	// Under pressure recheck even a light brush's damage and explosion
+	// properties before retaining a shooter at the obstruction.
+	const bool directPressure = !m_bBreakZombie && !m_bBreakExplosive && m_uBreakHandle != m_ZE.crossingBrush &&
+		now < m_ZE.rear.dangerUntil;
+	AgPB_ClassifyObstacle( m_Ctx, target, current,
+		( m_bBreakDurableBrush || directPressure ) ? BreakableBrushHealthLimit() : 0, m_pEdict );
 	// Account for the last shot before testing for target removal: a single
 	// pistol bullet can destroy the radio during the preceding RunPlayerMove.
 	uintp observedHandle;
@@ -812,9 +784,10 @@ bool CAgPB::UpdateBreakable( CGlobalVars *globals, CBotCmd &cmd )
 		{
 			m_iBreakShots += m_iBreakClip - observedClip;
 			m_iBreakNoDamageShots += m_iBreakClip - observedClip;
-			RouteReport( "obstacle shot confirmed: ent=%d ammo=%d->%d health=%d",
+			const Vector pos = m_pInfo->GetAbsOrigin();
+			RouteReport( "obstacle shot confirmed: ent=%d ammo=%d->%d health=%d pos=(%.0f %.0f %.0f) landing=%d",
 			             NetVar_HandleEntry( m_uBreakHandle ), m_iBreakClip, observedClip,
-			             current.healthKnown ? current.health : -1 );
+			             current.healthKnown ? current.health : -1, pos.x, pos.y, pos.z, m_ZE.nearLanding );
 		}
 		m_iBreakClip = observedClip;
 	}
@@ -836,17 +809,31 @@ bool CAgPB::UpdateBreakable( CGlobalVars *globals, CBotCmd &cmd )
 			return true;
 		}
 	}
-	else InspectObstacle( path, -1, true, m_uBreakHandle );
-	if ( target == NULL || current.broken ||
-	     ( !m_bBreakZombie && ( !path.found || path.handle != m_uBreakHandle ) ) )
+	else if ( m_uBreakHandle != m_ZE.crossingBrush && InspectObstacle( path, -1, true, m_uBreakHandle ) )
+	{
+		current.waypoint = path.waypoint;
+		current.pathDistance = path.pathDistance;
+	}
+	// A crossing wall is beside the walking line. Its handle, health and
+	// firing line are still checked every tick, just like a path obstruction.
+	const bool gateOpened = m_uBreakHandle == m_ZE.crossingBrush &&
+		NetVar_HandleIsValid( m_ZE.control.gate ) && !AgPB_GateClosed( m_Ctx, HandleToEdict( m_ZE.control.gate ),
+			m_ZE.control.from, m_ZE.control.to, m_bBreakCrouch, m_ZE.control.missingFloor );
+	if ( target == NULL || current.broken || gateOpened ||
+	     ( !m_bBreakZombie && m_uBreakHandle != m_ZE.crossingBrush && ( !path.found || path.handle != m_uBreakHandle ) ) )
 	{
 		const bool destroyed = target == NULL || current.broken;
 		RouteReport( "obstacle %s ent=%d after %d confirmed attacks; resuming goal #%d at hop %d",
-		             destroyed ? "destroyed/removed" : "moved out of path",
+		             destroyed ? "destroyed/removed" : gateOpened ? "gate opened" : "moved out of path",
 	             NetVar_HandleEntry( m_uBreakHandle ), m_iBreakShots, m_iGoalWaypoint, m_iRouteIndex );
 		ClearBreakable();
 		ResetRouteProgress( now );
 		return true; // One tick with attack released before resuming locomotion.
+	}
+	if ( m_uBreakTaskToken != 0 && CoverZEBreakers( current, now, m_uBreakHandle == m_ZE.crossingBrush ) )
+	{
+		YieldZEBreakable( now, "cover" );
+		return true;
 	}
 	const bool stillCandidate = m_bBreakExplosive ? current.explosiveCandidate :
 		( m_bBreakDurableBrush ? current.durableBrush : current.breakableCandidate );
@@ -862,7 +849,7 @@ bool CAgPB::UpdateBreakable( CGlobalVars *globals, CBotCmd &cmd )
 	{
 		if ( m_bBreakZombie )
 		{
-			m_ZM.ignoredBreakHandle = m_uBreakHandle;
+			m_ZE.ignoredBreakHandle = m_uBreakHandle;
 			ClearBreakable();
 			ResetRouteProgress( now );
 			return true;
@@ -892,7 +879,7 @@ bool CAgPB::UpdateBreakable( CGlobalVars *globals, CBotCmd &cmd )
 		{
 			RouteReport( "zombie break timed out: ent=%d health=%d; retaining goal #%d",
 				NetVar_HandleEntry( m_uBreakHandle ), current.health, m_iGoalWaypoint );
-			m_ZM.ignoredBreakHandle = m_uBreakHandle;
+			m_ZE.ignoredBreakHandle = m_uBreakHandle;
 			ClearBreakable();
 			ResetRouteProgress( now );
 			return true;
@@ -905,7 +892,11 @@ bool CAgPB::UpdateBreakable( CGlobalVars *globals, CBotCmd &cmd )
 	edict_t *weapon = SelectBreakableWeapon( cmd, m_bBreakNear || m_bBreakZombie, m_bBreakExplosive );
 	if ( weapon == NULL )
 	{
-		if ( cmd.weaponselect == 0 ) FailBreakable( "no usable firearm or nearby knife" );
+		if ( cmd.weaponselect == 0 )
+		{
+			if ( m_ZE.role == AgPBZRRole::Human && m_bAutonomous ) YieldZEBreakable( now, "no-weapon" );
+			else FailBreakable( "no usable firearm or nearby knife" );
+		}
 		return true;
 	}
 	const uintp weaponHandle = AgPB_RefEHandle( weapon );
@@ -920,7 +911,12 @@ bool CAgPB::UpdateBreakable( CGlobalVars *globals, CBotCmd &cmd )
 	m_iBreakClip = clip;
 	if ( !m_bBreakZombie && m_iBreakNoDamageShots >= 6 && now >= m_flBreakNextAttack )
 	{
-		FailBreakable( "six attacks without confirmed damage/destruction" );
+		if ( m_uBreakHandle == m_ZE.crossingBrush )
+		{
+			AgPB_AttemptedControl( m_uBreakHandle, 7.0f );
+			YieldZEBreakable( now, "no-damage" );
+		}
+		else FailBreakable( "six attacks without confirmed damage/destruction" );
 		return true;
 	}
 	Vector offset = GetNetVarVector( "m_vecViewOffset" );
@@ -944,7 +940,12 @@ bool CAgPB::UpdateBreakable( CGlobalVars *globals, CBotCmd &cmd )
 	if ( !melee && !AgPB_ObstacleAimClear( m_Ctx, m_pEdict, target, eye, aim ) )
 	{
 		aim = m_vBreakHit;
-		if ( !AgPB_ObstacleAimClear( m_Ctx, m_pEdict, target, eye, aim ) ) return true;
+		if ( !AgPB_ObstacleAimClear( m_Ctx, m_pEdict, target, eye, aim ) )
+		{
+			OfferZEShot( now );
+			if ( m_ZE.role == AgPBZRRole::Human && m_bAutonomous ) YieldZEBreakable( now, "occluded" );
+			return true;
+		}
 	}
 	QAngle angles;
 	VectorAngles( aim - eye, angles );
@@ -999,6 +1000,8 @@ bool CAgPB::UpdateBreakable( CGlobalVars *globals, CBotCmd &cmd )
 	if ( !melee && clip == 0 )
 	{
 		cmd.buttons |= IN_RELOAD;
+		OfferZEShot( now );
+		if ( m_ZE.role == AgPBZRRole::Human && m_bAutonomous ) YieldZEBreakable( now, "reload" );
 		return true;
 	}
 	// ZBot waits until facing its look-at spot and checks for friends in fire.
@@ -1046,6 +1049,7 @@ bool CAgPB::InspectObstacle( AgPBObstacle &result, int iWaypoint, bool bStuck, u
 			if ( node == NULL || ( node->flags & AgPB_WP_TRANSPORT ) != 0 )
 				break;
 			points[count] = node->origin;
+			if ( i == m_iRouteIndex && i == m_iWalkOffsetIndex ) points[count] += m_vWalkOffset;
 			ids[count++] = m_vecRoute[i];
 			// As in ZBot, do not inspect the other end of a ladder from below it.
 			if ( ( node->flags & ( explosiveOnly ? AgPB_WP_LADDER | AgPB_WP_LIFT : AgPB_WP_LADDER ) ) != 0 )
@@ -1388,7 +1392,7 @@ void CAgPB::ReportLifecycle() const
 		"break=%d breaktoken=%llu use=%d action=%.3f pendingvel=%d resets=%u reset=%s "
 		"cmdnum=%d cmdtick=%d buttons=0x%X move=(%.3f,%.3f,%.3f) view=(%.3f,%.3f)\n",
 		m_Name, m_iIndex, m_pInfo != NULL ? m_pInfo->GetUserID() : -1,
-		map != NULL && map[0] != '\0' ? map : "unknown", BotObjectives().Snapshot().roundEpoch,
+		map != NULL && map[0] != '\0' ? map : "unknown", AgPB_PurchaseRound().epoch,
 		gpGlobals != NULL ? gpGlobals->tickcount : -1, now,
 		alive ? 1 : 0, m_bWasAlive ? 1 : 0, GetNetVarInt( "m_lifeState", -1 ), team, m_iTeam, m_bAutonomous ? 1 : 0,
 		m_bRoam ? 1 : 0, AgPB_IsRoundFrozen() ? 1 : 0, GetNetVarInt( "m_fFlags" ),
@@ -1407,8 +1411,6 @@ void CAgPB::ReportLifecycle() const
 		m_LastSubmittedCmd.command_number, m_LastSubmittedCmd.tick_count, m_LastSubmittedCmd.buttons,
 		m_LastSubmittedCmd.forwardmove, m_LastSubmittedCmd.sidemove, m_LastSubmittedCmd.upmove,
 		m_LastSubmittedCmd.viewangles.x, m_LastSubmittedCmd.viewangles.y );
-	ReportPlayerAvoidance();
-	ReportPropAvoidance();
 	RouteReport( "ladder state=%s direction=%s attached=%d movetype=%d first=#%d last=#%d exit=#%d face=%.1f",
 		AgPBLadder::Name( m_Ladder.stage ), m_Ladder.ascending ? "up" : "down", m_Ladder.attached ? 1 : 0,
 		GetNetVarInt( "movetype", MOVETYPE_NONE ), RouteNode( m_Ladder.first ), RouteNode( m_Ladder.last ),
@@ -1559,10 +1561,9 @@ bool CAgPB::BuildRoute( int iGoalWaypoint, char *error, size_t maxlen )
 
 int CAgPB::WaypointTeam() const
 {
-	const AgPBGameMode mode = AgPB_GameMode();
-	const AgPBZRRole role = AgPB_IsInfectionMode( mode ) && m_pInfo != NULL ?
+	const AgPBZRRole role = m_pInfo != NULL ?
 		AgPB_ZRRoleForUserId( m_pInfo->GetUserID() ) : AgPBZRRole::Unknown;
-	return AgPB_WaypointTeam( mode, m_pInfo != NULL ? m_pInfo->GetTeamIndex() : m_iTeam, role );
+	return AgPB_WaypointTeam( role );
 }
 
 void CAgPB::AdoptRoute( int goal, const CUtlVector<int> &path )
@@ -1579,12 +1580,11 @@ static bool FallCheckRouteEntry( const AgPBPath &node )
 	return ( node.flags & ( AgPB_WP_FALLCHECK | AgPB_WP_LADDER | AgPB_WP_LIFT ) ) == AgPB_WP_FALLCHECK;
 }
 
-int CAgPB::FindZMRouteFallback( int avoid ) const
+int CAgPB::FindZERouteFallback( int avoid ) const
 {
 	// CS-EBOT 2333562 FindWaypoint retries the nearest reachable waypoint.
 	// Source requires the complete walking approach to fit the player hull.
-	const AgPBGameMode mode = AgPB_GameMode();
-	if ( ( mode != AgPB_MODE_ZM && mode != AgPB_MODE_ZE ) || m_pInfo == NULL ||
+	if ( m_pInfo == NULL ||
 	     AgPB_ZRRoleForUserId( m_pInfo->GetUserID() ) != AgPBZRRole::Zombie ||
 	     GetNetVarInt( "movetype", MOVETYPE_NONE ) != MOVETYPE_WALK ||
 	     GetNetVarInt( "m_nWaterLevel" ) >= 2 || ( GetNetVarInt( "m_fFlags" ) & FL_ONGROUND ) == 0 ||
@@ -1622,7 +1622,7 @@ int CAgPB::FindZMRouteFallback( int avoid ) const
 	return -1;
 }
 
-int CAgPB::FindZMRouteEntry() const
+int CAgPB::FindZERouteEntry() const
 {
 	if ( m_pInfo == NULL || m_Ctx.pTrace == NULL ) return -1;
 	const bool swimming = GetNetVarInt( "movetype" ) == MOVETYPE_WALK && GetNetVarInt( "m_nWaterLevel" ) >= 2;
@@ -1653,11 +1653,11 @@ int CAgPB::FindZMRouteEntry() const
 		best = i;
 		bestDistance = distance;
 	}
-	return best >= 0 ? best : FindZMRouteFallback();
+	return best >= 0 ? best : FindZERouteFallback();
 }
 
 bool CAgPB::FindRouteCandidate( int iGoalWaypoint, CUtlVector<int> &vecPath, char *error, size_t maxlen, int avoid,
-	int allowedTransport, int requiredEntry, float *pathCost, bool infectionPath ) const
+	int allowedTransport, int requiredEntry, float *pathCost, bool infectionPath, AgPBBlockedApproach *approach ) const
 {
 	vecPath.RemoveAll();
 	const int ebotBotIndex = infectionPath ? m_iIndex - 1 : -1;
@@ -1735,6 +1735,9 @@ bool CAgPB::FindRouteCandidate( int iGoalWaypoint, CUtlVector<int> &vecPath, cha
 	for ( int e = 0; e < entries.Count(); ++e )
 	{
 		const int i = entries[e].index;
+		// A failed search already exhausted every entry in that reachable
+		// region. Other regions still get a chance to offer a complete path.
+		if ( approach && approach->exhausted.Count() && approach->exhausted[i] ) continue;
 		const AgPBPath *node = wp.Get( i );
 		// A physically supported rider starts from the moving node. The
 		// transport controller transitions from the actual deck position.
@@ -1753,7 +1756,7 @@ bool CAgPB::FindRouteCandidate( int iGoalWaypoint, CUtlVector<int> &vecPath, cha
 		if ( FallCheckRouteEntry( *node ) && !AgPB_HasGroundSupport( m_Ctx, vPos, node->origin ) )
 			continue;
 		foundEntry = true;
-		if ( wp.FindPath( i, iGoalWaypoint, vecPath, team, avoid, allowedTransport, ebotBotIndex, pathCost ) )
+		if ( wp.FindPath( i, iGoalWaypoint, vecPath, team, avoid, allowedTransport, ebotBotIndex, pathCost, approach ) )
 		{
 			if ( pathCost != NULL ) *pathCost += ( node->origin - vPos ).Length();
 			break;
@@ -1761,11 +1764,11 @@ bool CAgPB::FindRouteCandidate( int iGoalWaypoint, CUtlVector<int> &vecPath, cha
 	}
 	if ( !foundEntry && carrier < 0 )
 	{
-		const int fallback = FindZMRouteFallback( avoid );
+		const int fallback = FindZERouteFallback( avoid );
 		if ( fallback >= 0 && ( requiredEntry < 0 || fallback == requiredEntry ) )
 		{
 			foundEntry = true;
-			if ( wp.FindPath( fallback, iGoalWaypoint, vecPath, team, avoid, allowedTransport, ebotBotIndex, pathCost ) &&
+			if ( wp.FindPath( fallback, iGoalWaypoint, vecPath, team, avoid, allowedTransport, ebotBotIndex, pathCost, approach ) &&
 			     pathCost != NULL ) *pathCost += ( wp.Get( fallback )->origin - vPos ).Length();
 		}
 	}
@@ -1814,7 +1817,7 @@ bool CAgPB::StartRandomRoute()
 
 	const Vector vPos = m_pInfo->GetAbsOrigin();
 	const int iStart = wp.FindNearest( vPos, AgPB_ROUTE_PICK );
-	const int team = AgPB_IsInfectionMode( AgPB_GameMode() ) ? WaypointTeam() : m_iTeam;
+	const int team = WaypointTeam();
 
 	if ( !wp.IsValid( iStart ) )
 		return false;
@@ -1922,7 +1925,6 @@ bool CAgPB::RecoverLadderAttachment( CBotCmd &cmd, bool hadRoute, float now )
 	cmd.buttons &= ~( IN_ATTACK | IN_ATTACK2 | IN_RELOAD | IN_USE );
 	cmd.weaponselect = 0;
 	m_bPendingJumpLaunch = false;
-	ResetPropAvoidance();
 	if ( ( m_LastSubmittedCmd.buttons & IN_JUMP ) == 0 )
 	{
 		cmd.buttons |= IN_JUMP;
@@ -2059,7 +2061,6 @@ bool CAgPB::UpdateLadderRoute( CGlobalVars *globals, CBotCmd &cmd )
 			ResetRouteProgress( now );
 		}
 		m_flRouteSettleSince = -1.0f;
-		ResetPlayerAvoidance();
 		RouteReport( "ladder begin direction=%s first=#%d last=#%d exit=#%d face=%.1f",
 			ascending ? "up" : "down", RouteNode( first ), RouteNode( last ), RouteNode( m_Ladder.exit ), faceYaw );
 	}
@@ -2238,9 +2239,6 @@ bool CAgPB::UpdateRouteGroundSupport( CGlobalVars *globals, CBotCmd &cmd, const 
 	// Release steering towards the missing landing while waiting for support.
 	cmd.forwardmove = cmd.sidemove = cmd.upmove = 0.0f;
 	cmd.buttons &= ~( IN_FORWARD | IN_BACK | IN_MOVELEFT | IN_MOVERIGHT | IN_JUMP );
-	m_vBlockedRouteWish.Init();
-	ResetPropAvoidance();
-	ResetPlayerAvoidance();
 	// Ground flags can still describe the previous command when a brush is
 	// removed this tick. Let movement update the player's support before
 	// reporting that no usable route begins from a falling position. A bot
@@ -2254,7 +2252,7 @@ bool CAgPB::UpdateRouteGroundSupport( CGlobalVars *globals, CBotCmd &cmd, const 
 	const std::uint64_t owner = m_uRouteTaskToken;
 	CUtlVector<int> candidate;
 	char error[192];
-	const bool infectionPath = owner != 0 && owner == m_ZM.task;
+	const bool infectionPath = owner != 0 && owner == m_ZE.task;
 	if ( FindRouteCandidate( goal, candidate, error, sizeof( error ), -1, allowedTransport, -1, NULL, infectionPath ) )
 	{
 		AdoptRoute( goal, candidate );
@@ -2366,6 +2364,40 @@ static void SwimRouteCommand( CBotCmd &cmd, const Vector &delta, const Vector &v
 		cmd.upmove = AgPB_SWIM_NEUTRAL;
 }
 
+// CS-EBOT 2333562, navigate.cpp SetWaypointOrigin: keep a side preference
+// across the route. Spread consecutive client slots across the whole diameter.
+Vector CAgPB::ChooseWalkOffset( const AgPBPath &node, const AgPBPath *previous,
+                              const AgPBPath *next, const Vector &position ) const
+{
+	Vector direction = node.origin - ( previous != NULL ? previous->origin : position );
+	direction.z = 0.0f;
+	if ( next != NULL )
+	{
+		// At a turn use the bisector so the same bot stays on the same side.
+		Vector outgoing = next->origin - node.origin;
+		outgoing.z = 0.0f;
+		VectorNormalize( direction );
+		VectorNormalize( outgoing );
+		direction += outgoing;
+	}
+	if ( VectorNormalize( direction ) < 0.01f ) return vec3_origin;
+
+	// Golden-ratio spacing also separates small groups of consecutive slots.
+	const float side = 2.0f * fmodf( m_iIndex * 0.61803399f, 1.0f ) - 1.0f;
+	Vector offset = Vector( -direction.y, direction.x, 0 ) * ( side * ( node.radius - 0.5f ) );
+	const float step = GetNetVarFloat( "m_flStepSize", 18.0f );
+	// Check the hull and floor once per leg. A teammate passing through the
+	// line must not make every follower choose the center again.
+	for ( int attempt = 0; attempt < 2; ++attempt, offset *= 0.5f )
+	{
+		const Vector target = node.origin + offset;
+		if ( AgPB_CanTraverseWaitingGround( m_Ctx, m_pEdict, position, target, false, step ) &&
+		     AgPB_CanTraverseWaitingGround( m_Ctx, m_pEdict, target, node.origin, false, step ) )
+			return offset;
+	}
+	return vec3_origin;
+}
+
 void CAgPB::UpdateRoute( CGlobalVars *pGlobals, CBotCmd &cmd, bool infectionSlowThink )
 {
 	if ( !HasRoute() || m_pInfo == NULL )
@@ -2375,10 +2407,26 @@ void CAgPB::UpdateRoute( CGlobalVars *pGlobals, CBotCmd &cmd, bool infectionSlow
 	if ( AgPB_IsRoundFrozen() || ( GetNetVarInt( "m_fFlags" ) & FL_FROZEN ) != 0 )
 	{
 		SuspendTaskActions( pGlobals->curtime );
-		ResetPropAvoidance();
 		return;
 	}
-	if ( UpdateBreakable( pGlobals, cmd ) ) return;
+	// Re-evaluate the position even for a shot already in progress. A
+	// teleport or a pursuer can invalidate a previously safe firing spot.
+	const bool human = m_bAutonomous && m_ZE.role == AgPBZRRole::Human;
+	const bool clearLanding = human && m_ZE.nearLanding;
+	const bool linkedShot = m_uBreakTaskToken && m_ZE.crossingBrush == m_uBreakHandle;
+	const bool pursued = human && pGlobals->curtime < m_ZE.rear.dangerUntil &&
+		!( linkedShot && CanHoldZEGateShot( pGlobals->curtime ) );
+	if ( m_uBreakTaskToken && ( clearLanding || pursued ) )
+	{
+		if ( linkedShot ) OfferZEShot( pGlobals->curtime );
+		else if ( m_bBreakExplosive || ( clearLanding && pursued ) ) YieldZEBreakable( pGlobals->curtime, "unsafe" );
+	}
+	// Direct wall shots re-evaluate the same cover rule used to start them
+	// in UpdateBreakable, after the existing path sweep refreshes distance.
+	const bool approachShot = linkedShot && m_ZE.control.walkFire &&
+		( m_pInfo->GetAbsOrigin() - m_ZE.control.from ).Length2DSqr() > 144.0f * 144.0f;
+	const bool movingShot = ( clearLanding || ( linkedShot && pursued ) || approachShot ) && m_uBreakTaskToken;
+	if ( !movingShot && UpdateBreakable( pGlobals, cmd ) ) return;
 	if ( UpdateTransportRoute( pGlobals, cmd ) ) return;
 
 	CAgPBWaypoints &wp = BotWaypoints();
@@ -2392,14 +2440,13 @@ void CAgPB::UpdateRoute( CGlobalVars *pGlobals, CBotCmd &cmd, bool infectionSlow
 		ClearRoute();
 		return;
 	}
-	const bool infectionMode = AgPB_IsInfectionMode( AgPB_GameMode() );
-	if ( infectionMode && !wp.IsPassable( iNode, WaypointTeam() ) )
+	if ( !wp.IsPassable( iNode, WaypointTeam() ) )
 	{
 		RouteReport( "route aborted: waypoint #%d unavailable for current ZR role", iNode );
 		ClearRoute();
 		return;
 	}
-	if ( UpdateLadderRoute( pGlobals, cmd ) ) { ResetPropAvoidance(); return; }
+	if ( UpdateLadderRoute( pGlobals, cmd ) ) return;
 
 	// 这一段要不要跳 —— 看"上一点 -> 这一点"那条边的标志
 	unsigned int uLegFlags = 0;
@@ -2430,13 +2477,6 @@ void CAgPB::UpdateRoute( CGlobalVars *pGlobals, CBotCmd &cmd, bool infectionSlow
 		bConnected && wp.RequiresGroundSupport( iPrevious, iNode, uLegFlags );
 	if ( ( m_iFallCheckBlockedTick >= 0 || ( checkGround && routeMoveType == MOVETYPE_WALK ) ) &&
 	     UpdateRouteGroundSupport( pGlobals, cmd, *pNode, vPos, playerFlags, uLegFlags ) ) return;
-	if ( PlayerAvoidanceActive( pGlobals->curtime ) )
-	{
-		// The final player layer owns its bounded yield/replan cycle; a live
-		// teammate must not consume the static-obstacle failure budget.
-		m_flStuckCheckTime = pGlobals->curtime + AgPB_STUCK_WINDOW;
-		m_flStuckRecoveryUntil = 0.0f;
-	}
 	const bool bTerminal = m_iRouteIndex + 1 == m_vecRoute.Count();
 	// Arrive at the center before turning onto or away from a checked floor.
 	// Otherwise a large waypoint radius can cut a corner off the authored line.
@@ -2457,6 +2497,29 @@ void CAgPB::UpdateRoute( CGlobalVars *pGlobals, CBotCmd &cmd, bool infectionSlow
 		return;
 	}
 	const AgPBPath *nextNode = wp.Get( iNext );
+	// The radius belongs to the authored point. Only steer off center on
+	// ordinary walks, never move a jump anchor, a trigger or a checked edge.
+	const unsigned int fixed = AgPB_WP_LADDER | AgPB_WP_LIFT | AgPB_WP_TRANSPORT |
+		AgPB_WP_FALLRISK | AgPB_WP_FALLCHECK;
+	const unsigned int adjacent = ( pPrevious != NULL ? pPrevious->flags : 0u ) |
+		( nextNode != NULL ? nextNode->flags : 0u );
+	const bool spread = pNode->radius > AgPBTerminal::MinRadius && bGrounded &&
+		routeMoveType == MOVETYPE_WALK && !swimming && !swimTarget && !waterExit &&
+		( uLegFlags | nextLegFlags ) == 0 && ( adjacent & fixed ) == 0 &&
+		( pNode->flags & ( fixed | AgPB_WP_CROUCH | AgPB_WP_JUMP | AgPB_WP_DJUMP |
+			AgPB_WP_USEBUTTON | AgPB_WP_CROSSING | AgPB_WP_CAMP | AgPB_WP_GOAL ) ) == 0 &&
+		!IsZEHelicopterWaitGoal( iNode );
+	if ( !spread )
+	{
+		m_iWalkOffsetIndex = -1;
+		m_vWalkOffset.Init();
+	}
+	else if ( m_iWalkOffsetIndex != m_iRouteIndex )
+	{
+		m_iWalkOffsetIndex = m_iRouteIndex;
+		m_vWalkOffset = ChooseWalkOffset( *pNode, pPrevious, nextNode, vPos );
+	}
+	const Vector walkDelta = vDelta + m_vWalkOffset;
 	bool runUp = false;
 	if ( bTakeoff && bConnected && !bJumpLeg && ( uLegFlags & ( AgPB_PATH_DOUBLE | AgPB_PATH_VISIBLE ) ) == 0 &&
 	     !swimTarget && !waterExit && routeMoveType == MOVETYPE_WALK && bGrounded &&
@@ -2523,6 +2586,19 @@ void CAgPB::UpdateRoute( CGlobalVars *pGlobals, CBotCmd &cmd, bool infectionSlow
 			bArrived = stable && pGlobals->curtime - m_flRouteSettleSince >= AgPBTerminal::StableSeconds;
 		}
 	}
+	else if ( bTerminalControl && human && !bJumpLeg && !swimming && !swimTarget && !waterExit &&
+	          pNode->mesh && ( !pNode->flags || ( pNode->flags == AgPB_WP_CROSSING &&
+	          pNode->radius > AgPBTerminal::MinRadius && m_ZE.guardWait.camp < 0 &&
+	          m_ZE.guardWait.cleared != iNode && !m_ZE.escapeWaiting && m_ZE.escapeTransport < 0 ) ) &&
+	          !uLegFlags && m_ZE.escaping && !m_ZE.gateApproach &&
+	          m_ZE.escapeObjective == iNode && m_ZE.goal == iNode && m_ZE.escapeWaitExit < 0 &&
+	          !m_ZE.control.detour && !m_uBreakTaskToken && m_ZE.task && m_uRouteTaskToken == m_ZE.task &&
+	          m_Tasks.Current().id == AgPBTaskId::MoveToPosition )
+	{
+		// A walk-through stage needs real grounded contact inside the
+		// authored radius, but not the stationary test used for a goto.
+		bArrived = AgPBTerminal::PositionInside( vDelta.x, vDelta.y, vDelta.z, terminalRadius, bGrounded );
+	}
 	else if ( bTerminal && !swimming && !swimTarget )
 	{
 		const bool stable = bTerminalControl &&
@@ -2534,9 +2610,15 @@ void CAgPB::UpdateRoute( CGlobalVars *pGlobals, CBotCmd &cmd, bool infectionSlow
 		else
 		{
 			if ( m_flRouteSettleSince < 0.0f ) m_flRouteSettleSince = pGlobals->curtime;
-			bArrived = pGlobals->curtime - m_flRouteSettleSince >= AgPBTerminal::StableSeconds;
+			// A released timed crossing is a through point. Still require
+			// the actual grounded, slow arrival before advancing its stage.
+			const bool throughDoor = m_ZE.guardWait.cleared == iNode && m_ZE.goal == iNode &&
+				m_ZE.task != 0 && m_uRouteTaskToken == m_ZE.task && !bJumpLeg;
+			bArrived = throughDoor || pGlobals->curtime - m_flRouteSettleSince >= AgPBTerminal::StableSeconds;
 		}
 	}
+	else if ( bEntry && m_vWalkOffset != vec3_origin )
+		bArrived = AgPBTerminal::ControlPositionInside( vDelta.x, vDelta.y, vDelta.z, pNode->radius, bGrounded );
 	else if ( !swimTarget && !waterExit )
 		bArrived = RouteNodeReached( *pNode, vPos, velocity,
 			bEntry, bTakeoff, bJumpLeg, bGrounded, pGlobals->interval_per_tick, bTightIntermediate );
@@ -2545,6 +2627,16 @@ void CAgPB::UpdateRoute( CGlobalVars *pGlobals, CBotCmd &cmd, bool infectionSlow
 
 	if ( bArrived )
 	{
+		// This is a temporary firing stop. Keep the route and its verified
+		// switch through a reload or handoff. Slow think clears a gate that
+		// opens, and a bounded wait still permits a new path if the shot fails.
+		if ( bTerminal && human && m_ZE.gateApproach && m_ZE.control.shotGate &&
+		     !m_uBreakTaskToken && !m_ZE.control.detour && NetVar_HandleIsValid( m_ZE.control.gate ) &&
+		     m_flRouteSettleSince >= 0 && pGlobals->curtime - m_flRouteSettleSince < 4.0f )
+		{
+			ResetRouteProgress( pGlobals->curtime );
+			return;
+		}
 		if ( bTakeoff && nextNode != NULL && ( nextNode->flags & AgPB_WP_HELICOPTER ) != 0 &&
 		     wp.GetTransport( iNext ) != NULL )
 			RouteReport( "helicopter boarding anchor #%d -> #%d feet=(%.2f %.2f %.2f) anchor=(%.2f %.2f %.2f)",
@@ -2552,7 +2644,6 @@ void CAgPB::UpdateRoute( CGlobalVars *pGlobals, CBotCmd &cmd, bool infectionSlow
 		++m_iRouteIndex;
 		// Reaching an adopted replan's entry anchor is not proof that its
 		// obstacle was passed. Keep the bounded episode until actual clearance.
-		if ( !m_PropAvoidance.active || !m_PropAvoidance.replanned ) ResetPropAvoidance();
 		m_flRouteSettleSince = -1.0f;
 		m_bRouteLegAirborne = false;
 		m_flRouteDoorReachUntil = 0.0f;
@@ -2586,11 +2677,10 @@ void CAgPB::UpdateRoute( CGlobalVars *pGlobals, CBotCmd &cmd, bool infectionSlow
 	const bool doorApproach = bGrounded || swimming || ( waterExit && !bJumpLeg );
 	const bool routeJumping = m_bPendingJumpLaunch || ( bJumpLeg && m_bRouteLegAirborne ) ||
 		( playerFlags & FL_WATERJUMP ) != 0;
-	if ( infectionMode && routeMoveType == MOVETYPE_WALK && doorApproach &&
-	     UpdateInfectionRouteDoor( pGlobals, vPos, pNode->origin, velocity, waterLevel, waterExit,
+	if ( routeMoveType == MOVETYPE_WALK && doorApproach &&
+	     UpdateInfectionRouteDoor( pGlobals, vPos, pNode->origin + m_vWalkOffset, velocity, waterLevel, waterExit,
 		infectionSlowThink && !routeJumping ) && !routeJumping )
 	{
-		ResetPropAvoidance();
 		if ( swimming )
 		{
 			// Source sinks with zero input. Pause horizontal steering only.
@@ -2604,7 +2694,6 @@ void CAgPB::UpdateRoute( CGlobalVars *pGlobals, CBotCmd &cmd, bool infectionSlow
 	const float stuckCheckTime = MAX( m_flStuckCheckTime, m_flRouteDoorReachUntil );
 	if ( swimming )
 	{
-		ResetPropAvoidance();
 		const float deadline = MAX( stuckCheckTime, m_flStuckRecoveryUntil );
 		if ( pGlobals->curtime >= deadline && m_flRouteSettleSince < 0.0f )
 		{
@@ -2628,7 +2717,8 @@ void CAgPB::UpdateRoute( CGlobalVars *pGlobals, CBotCmd &cmd, bool infectionSlow
 	// 朝下一个点转（视角会跟随 CUserCmd，已实测，见 PROGRESS.md 问题 6）。
 	// 只用水平方向算 yaw：爬梯子时目标在正上方，水平分量≈0，
 	// 拿三维向量算出来的 yaw 会乱跳（机器人转头撞墙）；这时保持当前朝向。
-	Vector vFlat( vDelta.x, vDelta.y, 0.0f );
+	const Vector vFlat( walkDelta.x, walkDelta.y, 0.0f );
+	const float walkDistance = vFlat.Length2D();
 	const bool smoothGroundView = bGrounded && !bJumpLeg && !bTakeoff &&
 		( pNode->flags & AgPB_WP_LADDER ) == 0 && routeMoveType != MOVETYPE_LADDER;
 
@@ -2656,8 +2746,16 @@ void CAgPB::UpdateRoute( CGlobalVars *pGlobals, CBotCmd &cmd, bool infectionSlow
 		cmd.viewangles.y = GetNetVarFloat( "m_angEyeAngles[1]", 0.0f );
 	}
 
-	// 前进（USP 跑速上限 250）
+	// Let the server enforce the zombie's current movement limit on
+	// running legs. Jump, ladder and precise approach speeds stay unchanged.
 	cmd.forwardmove = AgPB_WALK_SPEED;
+	const bool runningZombie = m_ZE.role == AgPBZRRole::Zombie && smoothGroundView &&
+		!swimming && !swimTarget && !bTerminalControl && !bTightControl && !waterExit;
+	if ( runningZombie )
+	{
+		const float limit = GetNetVarFloat( "m_flMaxspeed", AgPB_WALK_SPEED );
+		if ( IsFinite( limit ) && limit > 0.0f ) cmd.forwardmove = limit;
+	}
 	if ( ( bEntry || ( bTakeoff && !runUp ) ) && !NavigationRequiresCrouch( pNode->flags ) &&
 	     ( GetNetVarInt( "m_fFlags" ) & FL_DUCKING ) == 0 )
 	{
@@ -2666,11 +2764,11 @@ void CAgPB::UpdateRoute( CGlobalVars *pGlobals, CBotCmd &cmd, bool infectionSlow
 		cmd.forwardmove = MIN( cmd.forwardmove, MAX( 100.0f, flDist2D * 4.0f ) );
 	}
 
-	if ( smoothGroundView && flDist2D > 0.01f )
+	if ( smoothGroundView && walkDistance > 0.01f )
 	{
 		const float speed = cmd.forwardmove;
 		const AgPBMovement::LocalWish wish = AgPBMovement::WorldToLocal(
-			vDelta.x * speed / flDist2D, vDelta.y * speed / flDist2D, cmd.viewangles.y );
+			vFlat.x * speed / walkDistance, vFlat.y * speed / walkDistance, cmd.viewangles.y );
 		cmd.forwardmove = wish.forward; cmd.sidemove = wish.side;
 	}
 
@@ -2685,7 +2783,7 @@ void CAgPB::UpdateRoute( CGlobalVars *pGlobals, CBotCmd &cmd, bool infectionSlow
 		static ConVarRef stopSpeed( "sv_stopspeed" );
 		const bool inside = AgPBTerminal::ControlApproachInside( vDelta.x, vDelta.y, vDelta.z,
 			terminalRadius, bGrounded, bTerminal, bEntry, bTakeoff, bTightIntermediate );
-		const AgPBTerminal::Wish wish = AgPBTerminal::ComputeWish( vDelta.x, vDelta.y,
+		const AgPBTerminal::Wish wish = AgPBTerminal::ComputeWish( walkDelta.x, walkDelta.y,
 			velocity.x, velocity.y, pGlobals->interval_per_tick,
 			acceleration.IsValid() ? acceleration.GetFloat() : 5.0f,
 			friction.IsValid() ? friction.GetFloat() : 4.0f,
@@ -2716,7 +2814,28 @@ void CAgPB::UpdateRoute( CGlobalVars *pGlobals, CBotCmd &cmd, bool infectionSlow
 		m_flStuckRecoveryUntil > 0.0f );
 
 	const bool beforeJump = bJumpLeg && !m_bRouteLegAirborne && !m_JumpLaunch.issued;
-	if ( bGrounded && routeMoveType == MOVETYPE_WALK && !swimTarget && !waterExit &&
+	const bool canWalkFire = bGrounded && routeMoveType == MOVETYPE_WALK && !swimming &&
+		!swimTarget && !waterExit && !bTakeoff && !bJumpLeg && !m_bPendingJumpLaunch &&
+		!( pNode->flags & ( AgPB_WP_LADDER | AgPB_WP_LIFT | AgPB_WP_TRANSPORT ) ) &&
+		( cmd.forwardmove != 0 || cmd.sidemove != 0 );
+	const auto walkFire = [&]() {
+		// Preserve the world-space route command even when turning 180 degrees.
+		Vector forward, right;
+		AngleVectors( QAngle( 0, cmd.viewangles.y, 0 ), &forward, &right, NULL );
+		const Vector wish = forward * cmd.forwardmove + right * cmd.sidemove;
+		m_bBreakCrouch = posture.crouch;
+		UpdateBreakable( pGlobals, cmd );
+		if ( !HasRoute() ) return;
+		const auto move = AgPBMovement::WorldToLocal( wish.x, wish.y, cmd.viewangles.y );
+		cmd.forwardmove = move.forward;
+		cmd.sidemove = move.side;
+	};
+	if ( movingShot )
+	{
+		if ( canWalkFire ) { walkFire(); return; }
+		YieldZEBreakable( pGlobals->curtime, "cannot-move" );
+	}
+	if ( !clearLanding && bGrounded && routeMoveType == MOVETYPE_WALK && !swimTarget && !waterExit &&
 	     ( pNode->flags & ( AgPB_WP_LADDER | AgPB_WP_LIFT ) ) == 0 &&
 	     !m_bPendingJumpLaunch && ( m_LastSubmittedCmd.buttons & IN_JUMP ) == 0 &&
 	     ( !bJumpLeg || beforeJump ) && ( beforeJump || pGlobals->curtime >= m_flNextExplosiveProbe ) )
@@ -2724,16 +2843,13 @@ void CAgPB::UpdateRoute( CGlobalVars *pGlobals, CBotCmd &cmd, bool infectionSlow
 		m_flNextExplosiveProbe = pGlobals->curtime + 0.15f;
 		AgPBObstacle explosive;
 		if ( InspectObstacle( explosive, -1, false, (uintp)INVALID_EHANDLE_INDEX, false, true ) &&
+		     !CoverZEBreakers( explosive, pGlobals->curtime ) &&
 		     BeginBreakable( explosive, pGlobals->curtime, posture.crouch, true ) )
 		{
 			UpdateBreakable( pGlobals, cmd );
 			return;
 		}
 	}
-
-	// Local prop recovery owns only this ordinary grounded navigation wish.
-	// Higher-priority actions, authored jumps/ladders and players are gated inside.
-	if ( UpdatePropAvoidance( pGlobals, cmd, bJumpLeg, bTakeoff, posture.crouch ) ) return;
 
 	// Source ZBot checks breakables before ordinary navigation is updated.
 	// SyPB/CS-EBOT pause their current path while breaking. Keep our manual
@@ -2744,9 +2860,16 @@ void CAgPB::UpdateRoute( CGlobalVars *pGlobals, CBotCmd &cmd, bool infectionSlow
 		AgPBObstacle obstacle;
 		InspectObstacle( obstacle, -1, m_flStuckRecoveryUntil > 0.0f,
 		                 (uintp)INVALID_EHANDLE_INDEX, true );
-		if ( BeginBreakable( obstacle, pGlobals->curtime, posture.crouch ) )
+		if ( CoverZEBreakers( obstacle, pGlobals->curtime ) )
 		{
-			UpdateBreakable( pGlobals, cmd );
+			// Hold the approach and leave the view and trigger to ZE combat.
+			ResetRouteProgress( pGlobals->curtime );
+			return;
+		}
+		if ( ( !clearLanding || canWalkFire ) && BeginBreakable( obstacle, pGlobals->curtime, posture.crouch ) )
+		{
+			if ( clearLanding ) walkFire();
+			else UpdateBreakable( pGlobals, cmd );
 			return;
 		}
 	}
@@ -2773,6 +2896,14 @@ void CAgPB::UpdateRoute( CGlobalVars *pGlobals, CBotCmd &cmd, bool infectionSlow
 
 	if ( pGlobals->curtime >= stuckCheckTime )
 	{
+		// A moving obstacle may have closed the offset after we chose it.
+		// Keep this index cached so we only retry down the center once.
+		if ( m_vWalkOffset != vec3_origin )
+		{
+			m_vWalkOffset.Init();
+			ResetRouteProgress( pGlobals->curtime );
+			return;
+		}
 		if ( m_flStuckRecoveryUntil == 0.0f )
 		{
 			m_flStuckRecoveryUntil = pGlobals->curtime + AgPB_STUCK_RECOVERY;
@@ -2784,22 +2915,18 @@ void CAgPB::UpdateRoute( CGlobalVars *pGlobals, CBotCmd &cmd, bool infectionSlow
 		{
 			AgPBObstacle obstacle;
 			InspectObstacle( obstacle, -1, true, (uintp)INVALID_EHANDLE_INDEX, true );
-			if ( ( pNode->flags & AgPB_WP_LADDER ) == 0 &&
+			if ( ( pNode->flags & AgPB_WP_LADDER ) == 0 && ( !clearLanding || canWalkFire ) &&
+			     !CoverZEBreakers( obstacle, pGlobals->curtime ) &&
 			     BeginBreakable( obstacle, pGlobals->curtime, posture.crouch ) )
 			{
-				UpdateBreakable( pGlobals, cmd );
+				if ( clearLanding ) walkFire();
+				else UpdateBreakable( pGlobals, cmd );
 				return;
 			}
-			// Only a traced teammate detour may replace this stopped command.
-			if ( smoothGroundView && m_flRouteSettleSince < 0.0f &&
-				m_uRouteTaskToken == m_Tasks.Current().token )
-			{
-				Vector forward, right;
-				AngleVectors( QAngle( 0, cmd.viewangles.y, 0 ), &forward, &right, NULL );
-				const Vector wish = forward * cmd.forwardmove + right * cmd.sidemove;
-				if ( DotProduct( wish, vFlat ) > 0.0f ) m_vBlockedRouteWish = wish;
-			}
-			cmd.forwardmove = cmd.sidemove = cmd.upmove = 0.0f;
+			// Gunfire can push a pursuing zombie back without blocking the
+			// ground ahead. Keep its normal wish during the recovery window.
+			if ( !runningZombie || !m_ZE.pursuing || checkGround || obstacle.found )
+				cmd.forwardmove = cmd.sidemove = cmd.upmove = 0.0f;
 		}
 		if ( pGlobals->curtime < m_flStuckRecoveryUntil )
 			return;
@@ -3250,7 +3377,11 @@ void CAgPBManager::RemoveByEdict( edict_t *pEdict )
 
 void CAgPBManager::ThinkAll( CGlobalVars *pGlobals )
 {
-	BotObjectives().Refresh( m_Ctx, pGlobals );
+	if ( pGlobals && ( pGlobals->curtime >= m_flNextGuardAt || m_flNextGuardAt > pGlobals->curtime + 0.25f ) )
+	{
+		m_flNextGuardAt = pGlobals->curtime + 0.2f;
+		CAgPB::AssignZERearGuard( m_Bots, pGlobals->curtime );
+	}
 	for ( int i = 0; i < m_Bots.Count(); ++i )
 	{
 		m_Bots[i]->Think( pGlobals );
@@ -3259,6 +3390,7 @@ void CAgPBManager::ThinkAll( CGlobalVars *pGlobals )
 
 void CAgPBManager::ResetAllTasks( const char *reason )
 {
+	m_flNextGuardAt = 0.0f;
 	for ( int i = 0; i < m_Bots.Count(); ++i ) m_Bots[i]->ResetTaskSystem( reason );
 }
 
@@ -3705,182 +3837,4 @@ uintp AgPB_RefEHandle( edict_t *pEdict )
 		return (uintp)INVALID_EHANDLE_INDEX;
 
 	return NetVar_HandleValue( pHandleEntity->GetRefEHandle() );
-}
-
-void CAgPB::ResetPropAvoidance()
-{
-	AgPBPropAvoid::Reset( m_PropAvoidance );
-	m_pszPropAvoidance = "idle";
-}
-
-static Vector PropPrediction( const Vector &wish, const Vector &velocity, float interval )
-{
-	Vector delta = wish * 0.2f;
-	const float distance = delta.Length2D();
-	if ( distance > 0.0001f && distance < AgPB_HULL_RADIUS ) delta *= AgPB_HULL_RADIUS / distance;
-	delta += Vector( velocity.x, velocity.y, 0 ) * MIN( interval, 0.05f );
-	return delta;
-}
-
-bool CAgPB::UpdatePropAvoidance( CGlobalVars *globals, CBotCmd &cmd,
-                                bool jumpLeg, bool takeoff, bool crouch )
-{
-	using namespace AgPBPropAvoid;
-	const AgPBTask &task = m_Tasks.Current();
-	const int flags = GetNetVarInt( "m_fFlags" );
-	const AgPBPath *node = BotWaypoints().Get( RouteNode( m_iRouteIndex ) );
-	if ( globals == NULL || !IsAlive() || !HasRoute() || m_pInfo == NULL ||
-		AgPB_GameMode() != AgPB_MODE_NORMAL || AgPB_IsRoundFrozen() ||
-		( flags & ( FL_ONGROUND | FL_FROZEN ) ) != FL_ONGROUND ||
-		GetNetVarInt( "movetype" ) != MOVETYPE_WALK || GetNetVarInt( "m_nWaterLevel" ) >= 2 ||
-		m_uRouteTaskToken == 0 || m_uRouteTaskToken != task.token || node == NULL ||
-		jumpLeg || takeoff || m_Ladder.Active() || ( node->flags & AgPB_WP_LADDER ) != 0 ||
-		m_bPendingJumpLaunch || ( ( cmd.buttons | m_LastSubmittedCmd.buttons ) & IN_JUMP ) != 0 ||
-		( cmd.buttons & ( IN_ATTACK | IN_ATTACK2 | IN_USE | IN_RELOAD ) ) != 0 ||
-		NetVar_HandleIsValid( m_uCombatEnemy ) || m_bCombatRelease ||
-		IsHoldingTaskPosition() || task.id == AgPBTaskId::DestroyBreakable ||
-		( task.id == AgPBTaskId::DefuseBomb && GetNetVarInt( "m_bIsDefusing" ) != 0 ) ||
-		( task.deadline > 0 && globals->curtime >= task.deadline ) ||
-		PlayerAvoidanceActive( globals->curtime ) || cmd.weaponselect != 0 || cmd.upmove != 0 ||
-		!IsFinite( globals->interval_per_tick ) || globals->interval_per_tick <= 0 ||
-		!IsFinite( globals->frametime ) || globals->frametime <= 0 ||
-		!IsFinite( cmd.viewangles.y ) || !IsFinite( cmd.forwardmove ) || !IsFinite( cmd.sidemove ) )
-	{
-		ResetPropAvoidance(); return false;
-	}
-	Vector forward, right, velocity;
-	AngleVectors( QAngle( 0, cmd.viewangles.y, 0 ), &forward, &right, NULL );
-	const Vector original = forward * cmd.forwardmove + right * cmd.sidemove;
-	const Vector here = m_pInfo->GetAbsOrigin();
-	if ( !original.IsValid() || original.Length2D() < 10 || !ReadRouteVelocity( *this, velocity ) ||
-		DotProduct( original, node->origin - here ) <= 0 )
-	{
-		// In particular, terminal braking and stop commands cannot become a
-		// side/back movement merely because a prop is close behind the player.
-		ResetPropAvoidance(); return false;
-	}
-	Input input;
-	input.now = globals->curtime; input.maxSpeed = MIN( GetNetVarFloat( "m_flMaxspeed", 250.0f ), 170.0f );
-	input.goalDistance = ( node->origin - here ).Length2D();
-	input.owner = m_uRouteTaskToken; input.goal = m_iGoalWaypoint;
-	input.wish = Vec2( original.x, original.y ); input.permitted = true;
-	if ( !Valid( input ) ) { ResetPropAvoidance(); return false; }
-	const bool ducking = crouch || ( flags & FL_DUCKING ) != 0;
-	const Vec2 initialWish = OriginalWish( input );
-	const Vector prediction = PropPrediction( Vector( initialWish.x, initialWish.y, 0 ), velocity, globals->interval_per_tick );
-	AgPBObstacle blocker;
-	const bool propHit = AgPB_FindGroundProp( m_Ctx, m_pEdict, here, here + prediction, ducking, blocker );
-	if ( ( blocker.found && Q_stricmp( blocker.kind, "player" ) == 0 ) ||
-		( propHit && blocker.breakableCandidate ) )
-	{
-		// A live player belongs to the final player layer. A confirmed
-		// destructible object belongs to the existing breakable task.
-		ResetPropAvoidance(); return false;
-	}
-	if ( !propHit && !m_PropAvoidance.active ) { ResetPropAvoidance(); return false; }
-	if ( !propHit && m_PropAvoidance.active )
-	{
-		AgPBObstacle retained;
-		AgPB_ClassifyObstacle( m_Ctx, HandleToEdict( (uintp)m_PropAvoidance.blocker ), retained );
-		if ( !retained.found || Q_stricmp( retained.kind, "physics-prop" ) != 0 || retained.breakableCandidate )
-		{ ResetPropAvoidance(); return false; }
-	}
-	input.blockedByProp = propHit;
-	input.blocker = propHit ? (std::uint64_t)blocker.handle : 0;
-	input.forwardClear = AgPB_CanTraverseGround( m_Ctx, m_pEdict, here, here + prediction,
-		ducking, GetNetVarFloat( "m_flStepSize", 18.0f ) );
-	// A cleared/displaced prop must not transfer its episode to a new wall/ledge.
-	if ( !propHit && !input.forwardClear ) { ResetPropAvoidance(); return false; }
-	const Vector away = here - blocker.center;
-	input.preferredSide = DotProduct( away, right ) < 0 ? -1 : 1;
-	Probes probes;
-	const auto safe = [&]( int side, bool retreat ) {
-		const Vec2 wish = CandidateWish( input, side, retreat );
-		const Vector delta = PropPrediction( Vector( wish.x, wish.y, 0 ), velocity, globals->interval_per_tick );
-		return AgPB_CanTraverseGround( m_Ctx, m_pEdict, here, here + delta,
-			ducking, GetNetVarFloat( "m_flStepSize", 18.0f ), propHit ? blocker.entity : NULL );
-	};
-	if ( NeedsProbes( m_PropAvoidance, input ) )
-	{
-		if ( ( node->flags & AgPB_WP_FALLRISK ) == 0 )
-		{
-			probes.right = safe( 1, false ); probes.left = safe( -1, false );
-			probes.rightBack = safe( 1, true ); probes.leftBack = safe( -1, true );
-		}
-		probes.back = safe( 0, true );
-	}
-	const char *previous = m_pszPropAvoidance;
-	const Output output = Step( m_PropAvoidance, input, probes );
-	m_pszPropAvoidance = output.reason;
-	if ( Q_strcmp( previous, output.reason ) != 0 && m_PropAvoidance.active )
-		RouteReport( "prop recovery state=%s blocker=0x%llX owner=%llu goal=%d side=%d elapsed=%.3f",
-			output.reason, (unsigned long long)m_PropAvoidance.blocker,
-			(unsigned long long)m_uRouteTaskToken, m_iGoalWaypoint, m_PropAvoidance.side,
-			input.now - m_PropAvoidance.started );
-	if ( !output.active ) return false;
-	// The exact duck hull was certified above; UpdateRoute returns before its
-	// ordinary posture emission, so keep that same posture in this command.
-	if ( ducking ) cmd.buttons |= IN_DUCK;
-	// Side motion may temporarily increase goal distance. Its finite policy
-	// budget replaces generic stuck time while keeping the same route/owner.
-	m_flStuckCheckTime = input.now + AgPB_STUCK_WINDOW;
-	m_flStuckRecoveryUntil = 0;
-	cmd.forwardmove = cmd.sidemove = cmd.upmove = 0;
-	if ( output.failed )
-	{
-		RouteReport( "prop recovery failed: no supported local passage within 6 seconds; blocker=0x%llX owner=%llu goal=%d - stopped",
-			(unsigned long long)m_PropAvoidance.blocker, (unsigned long long)m_uRouteTaskToken, m_iGoalWaypoint );
-		const bool agentOwned = m_AgentIntent.token != 0 && m_AgentIntent.token == m_uRouteTaskToken;
-		ClearRoute(); m_bRoam = false;
-		if ( agentOwned ) ClearAgentIntent( "route-failed" );
-		else CompleteCurrentTask( "nonbreakable prop blocked navigation", true );
-		return true;
-	}
-	if ( output.requestReplan )
-	{
-		const State continued = m_PropAvoidance;
-		const int goal = m_iGoalWaypoint;
-		const int allowedTransport = m_iRouteAllowedTransport;
-		const std::uint64_t owner = m_uRouteTaskToken;
-		CUtlVector<int> candidate;
-		char error[192]; ++m_uPropAvoidanceReplans;
-		const bool infectionPath = owner != 0 && owner == m_ZM.task;
-		const bool rebuilt = FindRouteCandidate( goal, candidate, error, sizeof( error ), -1, allowedTransport, -1, NULL, infectionPath );
-		const bool changed = rebuilt && HasAlternativeRoute( m_vecRoute.Base(), m_vecRoute.Count(),
-			m_iRouteIndex, candidate.Base(), candidate.Count() );
-		if ( changed )
-		{
-			ClearRoute();
-			m_vecRoute = candidate; m_iRouteIndex = 0; m_iGoalWaypoint = goal;
-			m_iRouteAllowedTransport = allowedTransport;
-			m_uRouteTaskToken = owner; m_PropAvoidance = continued;
-			ResetRouteProgress( input.now );
-		}
-		m_pszPropAvoidance = changed ? "prop-recomputed" : "prop-recompute-wait";
-		RouteReport( "prop recovery recompute owner=%llu goal=%d count=%u result=%s path-changed=%d solved=0",
-			(unsigned long long)owner, goal, m_uPropAvoidanceReplans,
-			changed ? "alternative" : ( rebuilt ? "same-blocked-leg" : error ), changed ? 1 : 0 );
-		return true; // Release this command without renewing the episode budget.
-	}
-	if ( Length( output.wish ) > 0.01f )
-	{
-		const Vector wish( output.wish.x, output.wish.y, 0 );
-		// Recheck the selected exact vector before handing it to CUserCmd.
-		if ( AgPB_CanTraverseGround( m_Ctx, m_pEdict, here,
-			here + PropPrediction( wish, velocity, globals->interval_per_tick ), ducking,
-			GetNetVarFloat( "m_flStepSize", 18.0f ), propHit ? blocker.entity : NULL ) )
-		{
-			const AgPBMovement::LocalWish local = AgPBMovement::WorldToLocal( wish.x, wish.y, cmd.viewangles.y );
-			cmd.forwardmove = local.forward; cmd.sidemove = local.side;
-		}
-	}
-	return true;
-}
-
-void CAgPB::ReportPropAvoidance() const
-{
-	RouteReport( "prop avoidance: policy=sypb_ebot_ground_props_v1 state=%s active=%d blocker=0x%llX owner=%llu goal=%d side=%d since=%.3f replanned=%d recomputes=%u",
-		m_pszPropAvoidance, m_PropAvoidance.active ? 1 : 0, (unsigned long long)m_PropAvoidance.blocker,
-		(unsigned long long)m_PropAvoidance.owner, m_PropAvoidance.goal, m_PropAvoidance.side,
-		m_PropAvoidance.started, m_PropAvoidance.replanned ? 1 : 0, m_uPropAvoidanceReplans );
 }

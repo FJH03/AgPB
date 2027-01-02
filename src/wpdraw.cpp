@@ -178,18 +178,6 @@ void AgPB_DrawMenuDebug( edict_t *viewer )
 	if ( info == NULL )
 		return;
 
-	if ( !AgPB_IsInfectionMode( AgPB_GameMode() ) )
-	{
-		const AgPBWaypointEditor &ed = BotWaypointEditor();
-		if ( !info->IsDead() && ed.bHostValid && ed.displayOrigins.IsValidIndex( ed.iNearest ) )
-		{
-			const Vector &origin = ed.displayOrigins[ed.iNearest];
-			s_pOverlay->AddLineOverlayAlpha( origin, origin + Vector( 0, 0, 40 ),
-				255, 255, 0, 255, false, AgPB_DRAW_DURATION );
-		}
-		return;
-	}
-
 	if ( !info->IsObserver() && !info->IsDead() )
 		return;
 	const CNetVarTable *table = BotNetVarRegistry().GetForEdict( viewer );

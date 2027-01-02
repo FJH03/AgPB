@@ -6,7 +6,6 @@
 #include <irecipientfilter.h>
 
 #include "plugin.h"
-#include "game_mode.h"
 #include "menu.h"
 
 // plugin.cpp 里的全局（MMS 的 GET_V_IFACE_* 宏展开出来的）
@@ -31,7 +30,6 @@ extern CGlobalVars *gpGlobals;
 struct AgPBClientMenuState
 {
 	int iMenuId;
-	AgPBGameMode mode;
 	int iAction[AgPB_MENU_MAX_SLOTS];
 	int  iShowSerial;        // 每次下发菜单 +1：用来判断"这次动作有没有重开菜单"
 	unsigned short usSlots;
@@ -333,7 +331,6 @@ bool AgPB_MenuShow( edict_t *pClient, int iMenuId, const CAgPBMenu &menu )
 	AgPBClientMenuState &state = s_MenuStates[iIndex];
 
 	state.iMenuId = iMenuId;
-	state.mode = AgPB_GameMode();
 	state.szText[0] = '\0';
 	++state.iShowSerial;
 
@@ -413,8 +410,7 @@ void AgPB_MenuTick()
 		if ( state.iMenuId == AgPB_MENU_NONE )
 			continue;
 
-		const bool changedMode = state.mode != AgPB_GameMode();
-		if ( !changedMode && ( state.szText[0] == '\0' || gpGlobals->curtime < state.flNextRefresh ) )
+		if ( state.szText[0] == '\0' || gpGlobals->curtime < state.flNextRefresh )
 			continue;
 
 		edict_t *pClient = engine->PEntityOfEntIndex( i );
@@ -423,11 +419,6 @@ void AgPB_MenuTick()
 		{
 			state.iMenuId = AgPB_MENU_NONE;
 			state.szText[0] = '\0';
-			continue;
-		}
-		if ( changedMode )
-		{
-			AgPB_MenuClose( pClient );
 			continue;
 		}
 
@@ -453,16 +444,9 @@ bool AgPB_MenuSelect( edict_t *pClient, int iChoice )
 	if ( iIndex == 0 )
 		return false;
 
-	// 过期检查与 AgPB_MenuCurrent 同一套逻辑
-	if ( AgPB_MenuCurrent( pClient ) == AgPB_MENU_NONE )
-		return false;
-
 	AgPBClientMenuState &state = s_MenuStates[iIndex];
-	if ( state.mode != AgPB_GameMode() )
-	{
-		AgPB_MenuClose( pClient );
-		return true;
-	}
+	if ( state.iMenuId == AgPB_MENU_NONE )
+		return false;
 
 	// HUD 菜单的 0 键发 menuselect 10。只有显式绑定时才执行 0 键动作。
 	if ( iChoice == 10 )

@@ -17,7 +17,7 @@ import zipfile
 import zlib
 
 import agpw_view3d as viewer
-from agpw3d_bsp import load_bsp
+from agpw3d_bsp import BSPError, _lzma, load_bsp
 from agpw3d_models import ResourceStore, _VPK, _vertices
 
 
@@ -183,6 +183,24 @@ def make_bsp(*, displacement=False, compressed=False, pak_bytes=None):
 
 
 class BSPChecks(unittest.TestCase):
+    def test_source_lzma_without_end_marker_uses_declared_length(self):
+        # Six zero literals with no end marker. RAW can read a seventh zero.
+        props = bytes([93]) + struct.pack('<I', 1 << 20)
+        block = b'LZMA' + struct.pack('<II', 6, 11) + props + bytes(11)
+        self.assertEqual(_lzma(block, 6, 'Lump 14'), bytes(6))
+        with self.assertRaises(BSPError):
+            _lzma(block, 7, 'Lump 14')
+        with self.assertRaises(BSPError):
+            _lzma(b'LZMA' + struct.pack('<II', 6, 10) + props + bytes(10), 6, 'Lump 14')
+
+    def test_source_lzma_rejects_oversized_or_incomplete_marked_stream(self):
+        props = bytes([93]) + struct.pack('<I', 1 << 20)
+        stream = lzma.compress(b'example', format=lzma.FORMAT_RAW, filters=[
+            {'id': lzma.FILTER_LZMA1, 'dict_size': 1 << 20}])
+        for size, body in [(6, stream), (8, stream), (7, stream[:-1]), (7, stream + b'x')]:
+            with self.subTest(size=size, packed=len(body)), self.assertRaises(BSPError):
+                _lzma(b'LZMA' + struct.pack('<II', size, len(body)) + props + body, size, 'Test')
+
     def test_basic_and_source_lzma_geometry_have_same_world_coordinates(self):
         with tempfile.TemporaryDirectory(prefix='agpw3d-test-') as folder:
             path = Path(folder) / 'test_map.bsp'

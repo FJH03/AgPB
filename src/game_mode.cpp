@@ -1,5 +1,5 @@
 /**
- * AgPB - local mode selection and ZR player roles.
+ * AgPB - Zombie Escape and live ZR player roles.
  */
 
 #include <climits>
@@ -7,7 +7,6 @@
 #include <optional>
 
 #include <edict.h>
-#include <icvar.h>
 #include <tier1/convar.h>
 #include <tier1/strtools.h>
 #include <tier1/utlvector.h>
@@ -15,10 +14,7 @@
 #include "game_mode.h"
 
 extern CGlobalVars *gpGlobals;
-extern ICvar *icvar;
 
-static AgPBGameMode g_AppliedMode = AgPB_MODE_NORMAL;
-static std::optional<AgPBGameMode> g_AutoInfectionMode;
 static bool g_AppliedZRAvailable = false;
 
 struct AgPBZRRoleEntry
@@ -47,33 +43,12 @@ static bool IsCurrentRoundZRRoleSnapshot()
 	return g_ZRRoundStartTick && g_ZRRoleSnapshotTick >= *g_ZRRoundStartTick;
 }
 
-AgPBGameMode AgPB_MapInfectionMode()
-{
-	const char *map = gpGlobals != NULL ? STRING( gpGlobals->mapname ) : "";
-	const char *basename = V_UnqualifiedFileName( map );
-	return basename != NULL && Q_strnicmp( basename, "ze_", 3 ) == 0 ? AgPB_MODE_ZE : AgPB_MODE_ZM;
-}
-
-static void DetectInfectionMode()
-{
-	// Mirrors Zombie-Reloaded-For-CS-CZS 2475551, zr/escape.inc
-	// (Zombie:Reloaded contributors, MITNC-1.0-or-later). Older builds have no override.
-	const ConVar *setting = icvar != NULL ? icvar->FindVar( "zr_ze_mode" ) : NULL;
-	const int overrideMode = setting != NULL ? setting->GetInt() : -1;
-	g_AutoInfectionMode = overrideMode < 0 ? AgPB_MapInfectionMode() :
-		( overrideMode > 0 ? AgPB_MODE_ZE : AgPB_MODE_ZM );
-}
-
 static void OnZRAvailabilityChanged( IConVar *pVar, const char *, float )
 {
-	if ( static_cast<ConVar *>( pVar )->GetBool() )
-		DetectInfectionMode();
-	else
+	if ( !static_cast<ConVar *>( pVar )->GetBool() )
 		ClearZRRoles();
 }
 
-static ConVar agpb_mode( "agpb_mode", "auto", FCVAR_GAMEDLL,
-                         "AgPB game mode: auto, normal, zm, or ze. zombie uses the map prefix." );
 static ConVar agpb_zr_available( "agpb_zr_available", "0", FCVAR_GAMEDLL | FCVAR_HIDDEN | FCVAR_DONTRECORD,
                                  "Availability of the Zombie:Reloaded API, published by the SourceMod bridge.",
                                  OnZRAvailabilityChanged );
@@ -193,41 +168,15 @@ bool AgPB_ZRIsBeforeFirstInfection()
 	       HasFreshZRRoleSnapshot() && g_ZRRoles.Count() > 0;
 }
 
-const char *AgPB_RequestedGameMode()
-{
-	return agpb_mode.GetString();
-}
-
 bool AgPB_IsZRAvailable()
 {
 	return agpb_zr_available.GetBool();
 }
 
-AgPBGameMode AgPB_GameMode()
-{
-	const char *pszMode = AgPB_RequestedGameMode();
-	if ( Q_stricmp( pszMode, "auto" ) == 0 )
-		return g_AutoInfectionMode.value_or( AgPB_MODE_NORMAL );
-	if ( Q_stricmp( pszMode, "zm" ) == 0 )
-		return AgPB_MODE_ZM;
-	if ( Q_stricmp( pszMode, "ze" ) == 0 )
-		return AgPB_MODE_ZE;
-	if ( Q_stricmp( pszMode, "zombie" ) == 0 || Q_strcmp( pszMode, "1" ) == 0 )
-		return AgPB_MapInfectionMode();
-	return AgPB_MODE_NORMAL;
-}
-
 bool AgPB_UpdateGameMode()
 {
 	const bool zrAvailable = AgPB_IsZRAvailable();
-	// Sample the optional server setting once per frame and retain the last
-	// local decision through a bridge or ZR reload on the current map.
-	if ( zrAvailable )
-		DetectInfectionMode();
-	const AgPBGameMode mode = AgPB_GameMode();
-	const bool changed = mode != g_AppliedMode ||
-	                     ( mode != AgPB_MODE_NORMAL && zrAvailable != g_AppliedZRAvailable );
-	g_AppliedMode = mode;
+	const bool changed = zrAvailable != g_AppliedZRAvailable;
 	g_AppliedZRAvailable = zrAvailable;
 	return changed;
 }
@@ -238,17 +187,5 @@ void AgPB_ResetGameMode()
 	ClearZRRoles();
 	g_ZRRoundStartTick.reset();
 	g_ZRSawZombieThisRound = false;
-	g_AppliedMode = AgPB_MODE_NORMAL;
-	g_AutoInfectionMode.reset();
 	g_AppliedZRAvailable = false;
-}
-
-const char *AgPB_GameModeName( AgPBGameMode eMode )
-{
-	switch ( eMode )
-	{
-		case AgPB_MODE_ZM: return "zm";
-		case AgPB_MODE_ZE: return "ze";
-		default: return "normal";
-	}
 }

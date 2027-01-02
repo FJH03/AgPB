@@ -501,8 +501,8 @@ void CAgPB::TransportCommand( CBotCmd &cmd, const Vector &delta, float speed ) c
 
 bool CAgPB::UpdateZEBoardingAvoidance( CGlobalVars *globals, CBotCmd &cmd, int entry, int carrier )
 {
-	if ( AgPB_GameMode() != AgPB_MODE_ZE || m_ZM.role != AgPBZRRole::Human || !m_ZM.escaping ||
-	     m_ZM.escapeWaiting || m_ZM.escapeTransport != carrier || m_uRouteTaskToken != m_ZM.task ||
+	if ( m_ZE.role != AgPBZRRole::Human || !m_ZE.escaping ||
+	     m_ZE.escapeWaiting || m_ZE.escapeTransport != carrier || m_uRouteTaskToken != m_ZE.task ||
 	     m_Ctx.pTrace == NULL || m_Ctx.pEngine == NULL ) return false;
 	const int flags = GetNetVarInt( "m_fFlags" );
 	if ( ( flags & FL_ONGROUND ) == 0 || GetNetVarInt( "movetype" ) != MOVETYPE_WALK ||
@@ -576,7 +576,6 @@ bool CAgPB::UpdateZEBoardingAvoidance( CGlobalVars *globals, CBotCmd &cmd, int e
 		TransportCommand( cmd, back, speed );
 	if ( m_Transport.waypoint == carrier ) m_Transport.jumpProbe = "teammate-yield";
 	m_iTransportCommandTick = globals->tickcount;
-	ResetPropAvoidance();
 	ResetRouteProgress( globals->curtime );
 	return true;
 }
@@ -598,7 +597,6 @@ bool CAgPB::UpdateTransportRoute( CGlobalVars *globals, CBotCmd &cmd )
 	m_iTransportCommandTick = globals->tickcount;
 	cmd.forwardmove = cmd.sidemove = cmd.upmove = 0.0f;
 	cmd.buttons &= ~( IN_FORWARD | IN_BACK | IN_MOVELEFT | IN_MOVERIGHT | IN_JUMP );
-	ResetPropAvoidance();
 	ResetRouteProgress( globals->curtime );
 	const auto fail = [&]( const char *reason ) {
 		RouteReport( "transport waypoint #%d: %s", index, reason );
@@ -636,8 +634,8 @@ bool CAgPB::UpdateTransportRoute( CGlobalVars *globals, CBotCmd &cmd )
 	Vector carrierVelocity( 0, 0, 0 );
 	bool transitReady = false;
 	const bool canChooseTransit = m_Transport.pendingTransitExits != 0 && aboard && terminalExit >= 0 &&
-		AgPB_GameMode() == AgPB_MODE_ZE && m_ZM.role != AgPBZRRole::Unknown && m_ZM.task != 0 &&
-		m_uRouteTaskToken == m_ZM.task && m_Tasks.Current().token == m_ZM.task;
+		m_ZE.role != AgPBZRRole::Unknown && m_ZE.task != 0 &&
+		m_uRouteTaskToken == m_ZE.task && m_Tasks.Current().token == m_ZE.task;
 	if ( ( canChooseTransit || m_Transport.transitExit >= 0 ) &&
 	     !TransportAt( pose.anchor, node->origin ) && !TransportAt( pose.origin, transport->arrivalOrigin ) )
 	{
@@ -680,7 +678,7 @@ bool CAgPB::UpdateTransportRoute( CGlobalVars *globals, CBotCmd &cmd )
 	const bool transit = m_Transport.transitExit >= 0;
 	const int exitIndex = transit ? m_Transport.transitExit : terminalExit;
 	const AgPBPath *exit = waypoints.Get( exitIndex );
-	if ( AgPB_IsInfectionMode( AgPB_GameMode() ) && !HasCommittedTransportLeg( aboard ? index : -1 ) )
+	if ( !HasCommittedTransportLeg( aboard ? index : -1 ) )
 	{
 		const int team = WaypointTeam();
 		if ( !waypoints.IsPassable( index, team ) || ( exit != NULL && !waypoints.IsPassable( exitIndex, team ) ) )
@@ -755,7 +753,7 @@ bool CAgPB::UpdateTransportRoute( CGlobalVars *globals, CBotCmd &cmd )
 					return fail( "transit exit has no grounded continuation" );
 				CUtlVector<int> landing;
 				landing.AddToTail( exitIndex );
-				if ( AdoptZMRoute( exitIndex, landing, now, false, false, AgPB_NoTransport ) )
+				if ( AdoptZERoute( exitIndex, landing, now, false, AgPB_NoTransport ) )
 					RouteReport( "transport waypoint #%d: disembarked at transit exit #%d", index, exitIndex );
 				return true;
 			}

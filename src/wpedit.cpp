@@ -4,7 +4,7 @@
  * 这一层对应 EBot 的 Waypoint 编辑器（ToggleFlags / SetRadius /
  * CreateWaypointPath / Delete / CacheWaypoint / TeleportWaypoint /
  * NodesValid / GetWaypointInfo）和它那套 g_menus[] 路点菜单。
- * 普通模式菜单键位对照 SyPB（CCNHsK-Dev 和贡献者，MITNC-1.0）。
+ * 菜单键位对照 SyPB（CCNHsK-Dev 和贡献者，MITNC-1.0）。
  * 输出字符串一律英文（SRCDS 控制台是 GBK，中文会乱码）。
  */
 
@@ -22,7 +22,6 @@
 #include "wpdraw.h"
 #include "transport.h"
 #include "wpedit.h"
-#include "game_mode.h"
 
 extern IVEngineServer *engine;
 extern ICvar *icvar;
@@ -289,10 +288,11 @@ void AgPB_EditorFrame()
 	if ( pHost == NULL )
 		return;
 
-	if ( ed.bShow || !AgPB_IsInfectionMode( AgPB_GameMode() ) )
-		AgPB_RefreshHost();
 	if ( ed.bShow )
+	{
+		AgPB_RefreshHost();
 		AgPB_DrawWaypoints( pHost );
+	}
 	if ( debug )
 		AgPB_DrawMenuDebug( pHost );
 }
@@ -1002,12 +1002,9 @@ static void BuildContextMessage( char *pszOut, int iMaxLen )
 		Q_snprintf( szCache, sizeof( szCache ), available ? "%d" : "%d（暂不可用）", ed.iCache );
 	}
 
-	const AgPBGameMode mode = AgPB_GameMode();
-	const char *pszMode = mode == AgPB_MODE_NORMAL ? "普通" : AgPB_GameModeName( mode );
 	Q_snprintf( pszOut, iMaxLen,
-	            "%d 个路点 | 模式 %s | 最近 %s (半径 %d %s) | 指向 %s | 缓存 %s",
-	            wp.Count(), pszMode,
-	            szNear, iRadius, szFlags, szFacing, szCache );
+	            "%d 个路点 | 模式 ZE | 最近 %s (半径 %d %s) | 指向 %s | 缓存 %s",
+	            wp.Count(), szNear, iRadius, szFlags, szFacing, szCache );
 }
 
 void AgPB_OpenMenu( edict_t *pClient, int iMenuId )
@@ -1019,7 +1016,6 @@ void AgPB_OpenMenu( edict_t *pClient, int iMenuId )
 
 	CAgPBMenu menu;
 	char szContext[256];
-	const bool infection = AgPB_IsInfectionMode( AgPB_GameMode() );
 
 	BuildContextMessage( szContext, sizeof( szContext ) );
 
@@ -1041,20 +1037,12 @@ void AgPB_OpenMenu( edict_t *pClient, int iMenuId )
 			menu.AddItem( "路点菜单", 2 );
 			menu.AddItem( "选择性格...", 3 );
 			menu.AddItem( "调试模式开关", 4 );
-			if ( !infection )
-				menu.AddItem( "机器人指令...", 5 );
 			break;
 
 		case AgPB_MENU_BOT_WEAPONS:
 			menu.Reset( "机器人武器模式", s_WeaponModeLabels[AgPBWeaponSelect::GetWeaponMode() - 1] );
 			for ( int i = 0; i < ARRAYSIZE( s_WeaponModeLabels ); ++i )
 				menu.AddItem( s_WeaponModeLabels[i], i + 1 );
-			break;
-
-		case AgPB_MENU_BOT_COMMANDS:
-			menu.Reset( "机器人指令" );
-			menu.SetItem( 3, "请队友丢下 C4", 3 );
-			menu.SetItem( 4, "请队友丢下主武器", 4 );
 			break;
 
 		case AgPB_MENU_WP_MAIN:
@@ -1103,17 +1091,14 @@ void AgPB_OpenMenu( edict_t *pClient, int iMenuId )
 		{
 			menu.Reset( "添加路点", szContext );
 			menu.AddItem( "普通点", 1 ); // Adding encodes flags + 1 so a normal point has an action.
-			menu.AddItem( "匪方重要点", AgPB_WP_TERRORIST + 1 );
-			menu.AddItem( "反恐方重要点", AgPB_WP_COUNTER + 1 );
-			menu.AddItem( infection ? "回避点" : "梯子点", ( infection ? AgPB_WP_AVOID : AgPB_WP_LADDER ) + 1 );
-			menu.AddItem( "人质救援点", AgPB_WP_RESCUE + 1 );
-			menu.AddItem( "驻守点", AgPB_WP_CAMP + 1 );
-			if ( infection )
-				menu.SetItem( 7, "切换已有载具点的直升机标志", ToggleHelicopter );
+			menu.AddItem( "僵尸专用点", AgPB_WP_TERRORIST + 1 );
+			menu.AddItem( "人类专用点", AgPB_WP_COUNTER + 1 );
+			menu.AddItem( "回避点", AgPB_WP_AVOID + 1 );
+			menu.SetItem( 6, "驻守点", AgPB_WP_CAMP + 1 );
+			menu.SetItem( 7, "切换已有载具点的直升机标志", ToggleHelicopter );
 			menu.SetItem( 8, "地图目标点", AgPB_WP_GOAL + 1 );
 			menu.SetItem( 9, "跳跃点", AgPB_WP_JUMP + 1 );
-			if ( infection )
-				menu.SetCancel( "返回路点第 1 页", BackToWaypoints );
+			menu.SetCancel( "返回路点第 1 页", BackToWaypoints );
 			break;
 		}
 
@@ -1122,7 +1107,7 @@ void AgPB_OpenMenu( edict_t *pClient, int iMenuId )
 			menu.Reset( "更多路点类型", szContext );
 			menu.AddItem( "等电梯", AgPB_WP_LIFT + 1 );
 			menu.AddItem( "狙击点", AgPB_WP_SNIPER + 1 );
-			menu.AddItem( "感染模式人类驻守点", AgPB_WP_ZMHMCAMP + 1 );
+			menu.AddItem( "人类开局目标", AgPB_WP_HUMAN_START + 1 );
 			menu.AddItem( "蹲行点", AgPB_WP_CROUCH + 1 );
 			menu.AddItem( "需要按按钮", AgPB_WP_USEBUTTON + 1 );
 			menu.AddItem( "检查地面支撑 (FALLCHECK)", AgPB_WP_FALLCHECK + 1 );
@@ -1135,27 +1120,17 @@ void AgPB_OpenMenu( edict_t *pClient, int iMenuId )
 
 		case AgPB_MENU_WP_FLAGS1:
 		{
-			menu.Reset( infection ? "切换路点标志 (1/3)" : "切换路点标志", szContext );
-			if ( infection )
-				menu.SetItem( 1, "检查地面支撑 (FALLCHECK)", AgPB_WP_FALLCHECK );
-			menu.SetItem( 2, "匪方专用", AgPB_WP_TERRORIST );
-			menu.SetItem( 3, "反恐方专用", AgPB_WP_COUNTER );
+			menu.Reset( "切换路点标志 (1/3)", szContext );
+			menu.SetItem( 1, "检查地面支撑 (FALLCHECK)", AgPB_WP_FALLCHECK );
+			menu.SetItem( 2, "僵尸专用", AgPB_WP_TERRORIST );
+			menu.SetItem( 3, "人类专用", AgPB_WP_COUNTER );
 			menu.SetItem( 4, "等电梯", AgPB_WP_LIFT );
-			menu.SetItem( 5, infection ? "直升机载具" : "狙击点", infection ? AgPB_WP_HELICOPTER : AgPB_WP_SNIPER );
-			menu.SetItem( 6, "感染模式人类驻守点", AgPB_WP_ZMHMCAMP );
-			if ( infection )
-			{
-				menu.SetItem( 7, "清空可编辑标志", ClearWaypointFlags );
-				menu.SetItem( 8, "上一页...", OpenFlagsPage3 );
-				menu.SetItem( 9, "下一页...", OpenFlagsPage2 );
-				menu.SetCancel( "返回路点第 1 页", BackToWaypoints );
-			}
-			else
-			{
-				menu.SetItem( 7, "蹲行点", AgPB_WP_CROUCH );
-				menu.SetItem( 8, "驻守点", AgPB_WP_CAMP );
-				menu.SetItem( 9, "清空可编辑标志", ClearWaypointFlags );
-			}
+			menu.SetItem( 5, "直升机载具", AgPB_WP_HELICOPTER );
+			menu.SetItem( 6, "人类开局目标", AgPB_WP_HUMAN_START );
+			menu.SetItem( 7, "清空可编辑标志", ClearWaypointFlags );
+			menu.SetItem( 8, "上一页...", OpenFlagsPage3 );
+			menu.SetItem( 9, "下一页...", OpenFlagsPage2 );
+			menu.SetCancel( "返回路点第 1 页", BackToWaypoints );
 			break;
 		}
 
@@ -1185,21 +1160,9 @@ void AgPB_OpenMenu( edict_t *pClient, int iMenuId )
 		case AgPB_MENU_WP_EXTRA_FLAGS:
 			menu.Reset( "更多路点标志", szContext );
 			menu.AddItem( "梯子点", AgPB_WP_LADDER );
-			if ( infection )
-			{
-				menu.AddItem( "驻守点", AgPB_WP_CAMP );
-				menu.AddItem( "狙击点", AgPB_WP_SNIPER );
-			}
-			else
-			{
-				menu.AddItem( "检查地面支撑 (FALLCHECK)", AgPB_WP_FALLCHECK );
-				menu.AddItem( "需要按按钮", AgPB_WP_USEBUTTON );
-				menu.SetItem( 6, "跳跃点", AgPB_WP_JUMP );
-				menu.AddItem( "回避点", AgPB_WP_AVOID );
-				menu.AddItem( "别侧移(防掉落)", AgPB_WP_FALLRISK );
-			}
-			menu.SetItem( 4, "地图目标点", AgPB_WP_GOAL );
-			menu.SetItem( 5, "人质救援点", AgPB_WP_RESCUE );
+			menu.AddItem( "驻守点", AgPB_WP_CAMP );
+			menu.AddItem( "狙击点", AgPB_WP_SNIPER );
+			menu.AddItem( "地图目标点", AgPB_WP_GOAL );
 			menu.SetCancel( "返回编辑辅助", BackToWaypointTools );
 			break;
 
@@ -1224,21 +1187,11 @@ void AgPB_OpenMenu( edict_t *pClient, int iMenuId )
 			menu.AddItem( "单向:最近->目标", 1 );
 			menu.AddItem( "单向:目标->最近", 2 );
 			menu.AddItem( "双向", 3 );
-			if ( infection )
-			{
-				menu.AddItem( "跳跃连线", 4 );
-				menu.AddItem( "僵尸叠罗汉连线标记", 5 );
-				menu.AddItem( "仅通视", 6 );
-				menu.AddItem( "删除这条连线", 7 );
-				menu.SetCancel( "返回路点第 1 页", BackToWaypoints );
-			}
-			else
-			{
-				menu.AddItem( "删除这条连线", 7 );
-				menu.AddItem( "跳跃连线", 4 );
-				menu.AddItem( "叠罗汉连线标记", 5 );
-				menu.AddItem( "仅通视", 6 );
-			}
+			menu.AddItem( "跳跃连线", 4 );
+			menu.AddItem( "僵尸叠罗汉连线标记", 5 );
+			menu.AddItem( "仅通视", 6 );
+			menu.AddItem( "删除这条连线", 7 );
+			menu.SetCancel( "返回路点第 1 页", BackToWaypoints );
 			break;
 		}
 
@@ -1280,26 +1233,12 @@ void AgPB_MenuDispatch( edict_t *pClient, int iMenuId, int iChoice )
 					else
 						PrintTo( pClient, "debug overlay unavailable\n" );
 					break;
-				case 5:
-				{
-					IPlayerInfo *info = playerinfomanager->GetPlayerInfo( pClient );
-					if ( info != NULL && !info->IsDead() && AgPB_IsPlayingTeam( info->GetTeamIndex() ) )
-						AgPB_OpenMenu( pClient, AgPB_MENU_BOT_COMMANDS );
-					else
-						PrintTo( pClient, "bot commands require a live player\n" );
-					break;
-				}
 			}
 			break;
 
 		case AgPB_MENU_BOT_WEAPONS:
 			if ( AgPBWeaponSelect::SetWeaponMode( iChoice ) )
 				PrintTo( pClient, "bot weapon mode %d selected\n", iChoice );
-			break;
-
-		case AgPB_MENU_BOT_COMMANDS:
-			if ( !AgPB_RequestBotDrop( pClient, iChoice == 3 ) )
-				PrintTo( pClient, "no teammate bot can drop the requested item\n" );
 			break;
 
 		case AgPB_MENU_WP_MAIN:

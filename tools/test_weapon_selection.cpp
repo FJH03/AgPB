@@ -14,12 +14,9 @@ static AgPBWeaponSelect::Candidate Item(AgPBWeaponSelect::Weapon weapon, int cli
 }
 int main() {
     using namespace AgPBWeaponSelect;
-    for (auto mode : {AgPB_MODE_ZM, AgPB_MODE_ZE}) {
-        Require(AgPB_PurchaseRoleGate(mode, AgPBZRRole::Human) == nullptr, "ZR humans can shop in both infection modes");
-        Require(AgPB_PurchaseRoleGate(mode, AgPBZRRole::Zombie) != nullptr, "infected bots cannot shop");
-        Require(AgPB_PurchaseRoleGate(mode, AgPBZRRole::Unknown) != nullptr, "wait for a confirmed ZR role before shopping");
-    }
-    Require(AgPB_PurchaseRoleGate(AgPB_MODE_NORMAL, AgPBZRRole::Unknown) == nullptr, "ordinary purchases do not require ZR");
+    Require(AgPB_PurchaseRoleGate(AgPBZRRole::Human) == nullptr, "ZE humans can shop");
+    Require(AgPB_PurchaseRoleGate(AgPBZRRole::Zombie) != nullptr, "infected bots cannot shop");
+    Require(AgPB_PurchaseRoleGate(AgPBZRRole::Unknown) != nullptr, "wait for a confirmed ZR role before shopping");
     Input input; State state;
     input.now = 10.0f; input.current = 0;
     Candidate table[] = {Item(Weapon::Knife, -1, -1, 1), Item(Weapon::AK47, 30, 90, 2),
@@ -58,7 +55,7 @@ int main() {
 
     Candidate sniper[] = {Item(Weapon::Knife, -1, -1, 20), Item(Weapon::USP, 12, 24, 21), Item(Weapon::AWP, 10, 30, 22)};
     Reset(state); input = Input(); input.now = 30; input.current = 2; input.enemyVisible = true; input.distance = 200;
-    Require(Step(state, sniper, 3, input).index == 2, "loaded secondary bypasses the normal-mode sniper cutoff");
+    Require(Step(state, sniper, 3, input).index == 2, "loaded secondary bypasses the close-range sniper cutoff");
     sniper[1].clip = 0; sniper[1].reserve = 0; sniper[2].reserve = 0;
     Reset(state); Require(Step(state, sniper, 3, input).index == 0, "sniper below 300 units falls through to knife without a loaded pistol or spare ammo");
     Reset(state); input.distance = 300;

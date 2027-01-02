@@ -134,7 +134,7 @@ class MMSPluginConfig(object):
       'url': '',
       'log_tag': 'AgPB',
       'license': 'MITNC-1.0',
-      'version': '0.1.1.{{git-shorthash}}',
+      'version': '0.1.2.{{git-shorthash}}',
     }
 
     if builder.options.targets:

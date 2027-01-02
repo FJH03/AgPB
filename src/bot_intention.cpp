@@ -8,7 +8,6 @@
 #include "plugin.h"
 #include "bot.h"
 #include "game_mode.h"
-#include "objectives.h"
 #include "waypoint.h"
 
 extern CGlobalVars *gpGlobals;
@@ -24,7 +23,7 @@ static void OnAgentCombatOverrideChanged( IConVar *var, const char *, float )
 }
 
 static ConVar agpb_agent_combat_override( "agpb_agent_combat_override", "0", FCVAR_GAMEDLL,
-    "Allow a harness to override ordinary-mode bot goals and combat positioning.",
+    "Allow a harness to override ZE waypoint goals.",
     OnAgentCombatOverrideChanged );
 
 bool AgPB_AgentCombatOverrideEnabled()
@@ -42,13 +41,14 @@ bool CAgPB::SetAgentIntent( bool camp, int waypoint, float ttl, char *error, siz
     if ( gpGlobals == NULL || !std::isfinite( gpGlobals->curtime ) )
         return reject( "game time is unavailable" );
     UpdateAgentIntent( gpGlobals );
-    if ( !m_bAutonomous ) return reject( "normal autonomy is disabled; enable it explicitly first" );
-    if ( AgPB_GameMode() != AgPB_MODE_NORMAL ) return reject( "agent intentions require normal mode" );
+    if ( !m_bAutonomous ) return reject( "ZE autonomy is disabled; enable it explicitly first" );
     if ( !IsAlive() || m_pInfo == NULL ) return reject( "bot is not alive" );
+    const AgPBZRRole role = AgPB_ZRRoleForUserId( m_pInfo->GetUserID() );
+    if ( role == AgPBZRRole::Unknown ) return reject( "waiting for ZR identity" );
     if ( !std::isfinite( ttl ) || ttl < 0.5f || ttl > 30.0f )
         return reject( "TTL must be finite and within 0.5..30 seconds" );
     const AgPBPath *node = BotWaypoints().Get( waypoint );
-    if ( node == NULL || !node->origin.IsValid() || !BotWaypoints().IsPassable( waypoint, m_pInfo->GetTeamIndex() ) )
+    if ( node == NULL || !node->origin.IsValid() || !BotWaypoints().IsPassable( waypoint, WaypointTeam() ) )
         return reject( "waypoint is invalid or forbidden for this team" );
     const float deadline = gpGlobals->curtime + ttl;
     if ( !std::isfinite( deadline ) ) return reject( "lease deadline is invalid" );
@@ -62,6 +62,15 @@ bool CAgPB::SetAgentIntent( bool camp, int waypoint, float ttl, char *error, siz
         return true;
     }
     ClearAgentIntent( "replaced" );
+    if ( m_ZE.task != 0 )
+    {
+        // A short move/camp lease replaces the route, not completed gates.
+        CUtlVector<int> passed;
+        if ( role == AgPBZRRole::Human && m_ZE.role == role ) passed.Swap( m_ZE.escapeCrossings );
+        ResetZE();
+        passed.Swap( m_ZE.escapeCrossings );
+    }
+    ClearCombat( "agent-intent" );
     AgPBTask task;
     task.id = AgPBTaskId::AgentIntention;
     task.desire = AgPBTaskPriority::AgentIntention;
@@ -71,9 +80,9 @@ bool CAgPB::SetAgentIntent( bool camp, int waypoint, float ttl, char *error, siz
     m_AgentIntent.token = m_Tasks.Push( task );
     if ( m_AgentIntent.token == 0 ) return reject( "agent task was not retained" );
     m_AgentIntent.mapSerial = AgPB_MapSerial();
-    m_AgentIntent.roundEpoch = BotObjectives().Snapshot().roundEpoch;
+    m_AgentIntent.roundEpoch = AgPB_PurchaseRound().epoch;
     m_AgentIntent.waypoint = waypoint;
-    m_AgentIntent.team = m_pInfo->GetTeamIndex();
+    m_AgentIntent.role = role;
     m_AgentIntent.deadline = deadline;
     m_AgentIntent.camp = camp;
     m_AgentIntent.arrived = false;
@@ -117,17 +126,17 @@ void CAgPB::UpdateAgentIntent( CGlobalVars *globals )
     { ClearAgentIntent( "override-disabled" ); return; }
     if ( globals == NULL || !std::isfinite( globals->curtime ) )
     { ClearAgentIntent( "time-unavailable" ); return; }
-    if ( !m_bAutonomous || AgPB_GameMode() != AgPB_MODE_NORMAL )
+    if ( !m_bAutonomous )
     { ClearAgentIntent( "local-mode-changed" ); return; }
-    if ( !IsAlive() || m_pInfo == NULL || m_pInfo->GetTeamIndex() != m_AgentIntent.team )
+    if ( !IsAlive() || m_pInfo == NULL || AgPB_ZRRoleForUserId( m_pInfo->GetUserID() ) != m_AgentIntent.role )
     { ClearAgentIntent( "bot-lifecycle" ); return; }
     if ( m_AgentIntent.mapSerial != AgPB_MapSerial() ||
-         m_AgentIntent.roundEpoch != BotObjectives().Snapshot().roundEpoch )
+         m_AgentIntent.roundEpoch != AgPB_PurchaseRound().epoch )
     { ClearAgentIntent( "scope-changed" ); return; }
     if ( !std::isfinite( m_AgentIntent.deadline ) || globals->curtime >= m_AgentIntent.deadline )
     { ClearAgentIntent( "expired" ); return; }
     const AgPBPath *node = BotWaypoints().Get( m_AgentIntent.waypoint );
-    if ( node == NULL || !node->origin.IsValid() || !BotWaypoints().IsPassable( m_AgentIntent.waypoint, m_AgentIntent.team ) )
+    if ( node == NULL || !node->origin.IsValid() || !BotWaypoints().IsPassable( m_AgentIntent.waypoint, WaypointTeam() ) )
     { ClearAgentIntent( "waypoint-unavailable" ); return; }
     const AgPBTaskState state = m_Tasks.State( m_AgentIntent.token );
     if ( state == AgPBTaskState::Missing )
@@ -149,7 +158,7 @@ void CAgPB::ReportAgentIntent() const
         taskState == AgPBTaskState::Missing ? "ended" :
         m_AgentIntent.arrived ? "camping" : "active";
     RouteReport( "agent v=1 userid=%d mapserial=%u round=%u lease-map=%u lease-round=%u token=%llu mode=%s wp=%d deadline=%.3f remaining=%.3f state=%s reason=%s auto=%d route-owner=%llu",
-        m_pInfo != NULL ? m_pInfo->GetUserID() : -1, AgPB_MapSerial(), BotObjectives().Snapshot().roundEpoch,
+        m_pInfo != NULL ? m_pInfo->GetUserID() : -1, AgPB_MapSerial(), AgPB_PurchaseRound().epoch,
         m_AgentIntent.mapSerial, m_AgentIntent.roundEpoch, (unsigned long long)m_AgentIntent.token,
         m_AgentIntent.token == 0 ? "none" : m_AgentIntent.camp ? "camp" : "move", m_AgentIntent.waypoint,
         m_AgentIntent.deadline, m_AgentIntent.token != 0 ? MAX( 0.0f, m_AgentIntent.deadline - now ) : 0.0f,

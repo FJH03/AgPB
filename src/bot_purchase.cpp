@@ -1,8 +1,8 @@
 /*
- * AgPB native purchases for ordinary mode and ZR humans. MITNC-1.0-only.
+ * AgPB native purchases for ZE humans. MITNC-1.0-only.
  * Based on SyPB 4c364fb basecode.cpp (PerformWeaponPurchase) and control.cpp
  * (CheckTeamEconomics). The upstream copyright and license are retained in
- * weapon_selection.h. CS-EBOT 2333562 omits ordinary-mode buying.
+ * weapon_selection.h.
  */
 
 #include <cmath>
@@ -13,7 +13,6 @@
 
 #include "bot.h"
 #include "game_mode.h"
-#include "objectives.h"
 #include "purchase_policy.h"
 
 extern ICvar *icvar;
@@ -80,7 +79,6 @@ const BuyGrenade grenades[] =
 constexpr int KevlarPrice = 650;
 constexpr int HelmetPrice = 350;
 constexpr int VestHelmetPrice = 1000;
-constexpr int DefuserPrice = 200;
 
 const BuyWeapon *WeaponForPurchase( Weapon weapon )
 {
@@ -93,13 +91,12 @@ const BuyWeapon *ChooseWeapon( AgPBLocalPersonality personality, int team, int m
                               Weapon excluded, bool allowStartingPistol )
 {
 	const auto &order = AgPBWeaponSelect::PersonalityOrder( personality );
-	const bool allowBoltAction = AgPB_GameMode() != AgPB_MODE_ZE;
 	const BuyWeapon *preferred = NULL;
 	for ( int i = AgPBWeaponSelect::WeaponCount - 1; i >= 0; --i )
 	{
 		const Weapon weapon = order[i];
 		if ( !AgPBWeaponSelect::CanPurchaseWeapon( weapon ) || weapon == excluded ||
-		     ( !allowBoltAction && ( weapon == Weapon::AWP || weapon == Weapon::Scout ) ) ||
+		     ( weapon == Weapon::AWP || weapon == Weapon::Scout ) ||
 		     AgPBWeaponSelect::Pistol( weapon ) != pistol ||
 		     ( !allowStartingPistol && ( weapon == Weapon::Glock || weapon == Weapon::USP ) ) )
 			continue;
@@ -114,38 +111,6 @@ const BuyWeapon *ChooseWeapon( AgPBLocalPersonality personality, int team, int m
 }
 
 // Capture both teams once before the first transaction changes any balance.
-bool TeamCanBuy( const AgPBPurchaseRound &round, int team )
-{
-	static unsigned int epoch = 0;
-	static bool good[2] = { true, true };
-	if ( epoch != round.epoch )
-	{
-		int known[2] = {};
-		int poor[2] = {};
-		CAgPBManager &bots = AgPB_Bots();
-		for ( int i = 0; i < bots.Count(); ++i )
-		{
-			CAgPB *bot = bots.Get( i );
-			IPlayerInfo *info = bot != NULL ? bot->PlayerInfo() : NULL;
-			if ( info == NULL || !info->IsConnected() ) continue;
-			const int onTeam = info->GetTeamIndex();
-			if ( onTeam != AgPB_TEAM_T && onTeam != AgPB_TEAM_CT ) continue;
-			const int account = bot->GetNetVarInt( "m_iAccount", -1 );
-			if ( account < 0 ) continue;
-			const int slot = onTeam == AgPB_TEAM_CT ? 1 : 0;
-			++known[slot];
-			if ( account <= 1500 ) ++poor[slot];
-		}
-		for ( int slot = 0; slot < 2; ++slot )
-		{
-			const int onTeam = slot == 0 ? AgPB_TEAM_T : AgPB_TEAM_CT;
-			good[slot] = known[slot] <= 1 || poor[slot] * 5 < known[slot] * 4 || round.lastWinner == onTeam;
-		}
-		epoch = round.epoch;
-	}
-	return good[team == AgPB_TEAM_CT ? 1 : 0];
-}
-
 ConVar *EngineCvar( const char *name )
 {
 	return icvar != NULL ? icvar->FindVar( name ) : NULL;
@@ -175,14 +140,14 @@ int ReserveAmmo( const CAgPB &bot, edict_t *weapon )
 }
 
 // Use the scalar SendProp proxy for CCSPlayer's adjacent one-byte bools.
-const char *CurrentGate( const CAgPB &bot, AgPBGameMode mode, const AgPBPurchaseRound &round, float now )
+const char *CurrentGate( const CAgPB &bot, const AgPBPurchaseRound &round, float now )
 {
 	if ( !bot.IsAutonomous() ) return "inactive";
 	if ( !bot.IsAlive() ) return "dead";
 	IPlayerInfo *info = bot.PlayerInfo();
-	const AgPBZRRole role = AgPB_IsInfectionMode( mode ) && info != NULL ?
+	const AgPBZRRole role = info != NULL ?
 		AgPB_ZRRoleForUserId( info->GetUserID() ) : AgPBZRRole::Unknown;
-	if ( const char *reason = AgPB_PurchaseRoleGate( mode, role ) ) return reason;
+	if ( const char *reason = AgPB_PurchaseRoleGate( role ) ) return reason;
 	if ( round.epoch == 0 ) return "waiting-round";
 	if ( !round.active ) return "round-ended";
 	if ( !BuyTimeOpen( round, now ) ) return "buy-time-closed";
@@ -201,7 +166,6 @@ const char *StageName( Stage stage )
 	case Stage::HE: return "he";
 	case Stage::Flash: return "flash";
 	case Stage::Smoke: return "smoke";
-	case Stage::Defuser: return "defuser";
 	case Stage::PrimaryAmmo: return "primary-ammo";
 	case Stage::PistolAmmo: return "pistol-ammo";
 	case Stage::Complete: return "complete";
@@ -228,15 +192,14 @@ void CAgPB::UpdatePurchases( CGlobalVars *globals )
 
 	// Poll for entry and engine state at a lower rate than the movement tick.
 	state.nextAt = now + 0.15f;
-	const AgPBGameMode mode = AgPB_GameMode();
-	const char *gate = CurrentGate( *this, mode, round, now );
+	const char *gate = CurrentGate( *this, round, now );
 	if ( gate != NULL )
 	{
 		state.status = gate;
 		return;
 	}
-	if ( !round.freeze && ( m_Tasks.Current().id == AgPBTaskId::PickupWeapon || NetVar_HandleIsValid( m_uCombatEnemy ) ||
-	     m_Tasks.Current().desire >= AgPBTaskPriority::Objective ) )
+	if ( !round.freeze && ( NetVar_HandleIsValid( m_uCombatEnemy ) ||
+	     m_Tasks.Current().id == AgPBTaskId::DestroyBreakable ) )
 	{
 		state.status = "action-priority";
 		return;
@@ -256,7 +219,6 @@ void CAgPB::UpdatePurchases( CGlobalVars *globals )
 	}
 
 	// Infection roles are independent of the original T/CT team economy.
-	state.teamCanBuy = AgPB_IsInfectionMode( mode ) || TeamCanBuy( round, team );
 	state.status = "shopping";
 	edict_t *primary = NULL;
 	edict_t *pistol = NULL;
@@ -279,7 +241,7 @@ void CAgPB::UpdatePurchases( CGlobalVars *globals )
 			primaryKind = kind;
 		}
 	}
-	const bool fundedLoadout = state.teamCanBuy && primary != NULL;
+	const bool fundedLoadout = primary != NULL;
 
 	while ( state.stage != Stage::Complete )
 	{
@@ -296,7 +258,7 @@ void CAgPB::UpdatePurchases( CGlobalVars *globals )
 		switch ( stage )
 		{
 		case Stage::Primary:
-			if ( primary == NULL && state.teamCanBuy )
+			if ( primary == NULL )
 				gun = ChooseWeapon( m_Autonomy.personality, team, cash, false, state.rejectedPrimary, false );
 			state.plan = primary != NULL ? "keep-primary" : ( gun != NULL ? "buy-primary" : "save" );
 			break;
@@ -319,7 +281,7 @@ void CAgPB::UpdatePurchases( CGlobalVars *globals )
 			const bool stockPistol = pistolKind == Weapon::USP || pistolKind == Weapon::Glock;
 			// Allow an affordable upgrade on the opening pistol round. Once
 			// there is a round winner, keep the stock pistol on team saves.
-			const bool pistolLoadout = primary == NULL && ( state.teamCanBuy || round.lastWinner == 0 );
+			const bool pistolLoadout = primary == NULL;
 			const bool fundedUpgrade = fundedLoadout && cash > RandomInt( 7500, 9000 );
 			if ( pistol == NULL || ( stockPistol && ( pistolLoadout || fundedUpgrade ) ) )
 				gun = ChooseWeapon( m_Autonomy.personality, team, cash, true, pistolKind, pistol == NULL );
@@ -338,15 +300,6 @@ void CAgPB::UpdatePurchases( CGlobalVars *globals )
 				alias = grenade.alias;
 				classname = grenade.classname;
 			}
-			break;
-		}
-		case Stage::Defuser:
-		{
-			const AgPBObjectiveSnapshot &objectives = BotObjectives().Snapshot();
-			if ( mode == AgPB_MODE_NORMAL && fundedLoadout && team == AgPB_TEAM_CT &&
-			     ( objectives.mapFlags & AGPB_MAP_BOMB ) != 0 &&
-			     cash >= DefuserPrice && GetNetVarInt( "m_bHasDefuser", -1 ) == 0 && RandomInt( 1, 100 ) <= 80 )
-				alias = "defuser";
 			break;
 		}
 		case Stage::PrimaryAmmo:
@@ -393,7 +346,6 @@ void CAgPB::UpdatePurchases( CGlobalVars *globals )
 		if ( stage == Stage::Armor )
 			confirmed = GetNetVarInt( "m_ArmorValue", -1 ) > armorBefore ||
 			    ( helmetBefore == 0 && GetNetVarInt( "m_bHasHelmet", -1 ) == 1 );
-		if ( stage == Stage::Defuser ) confirmed = GetNetVarInt( "m_bHasDefuser", -1 ) == 1;
 		if ( reserveBefore >= 0 ) confirmed = ReserveAmmo( *this, ammoWeapon ) > reserveBefore;
 
 		++state.attempted;
@@ -418,9 +370,9 @@ void CAgPB::ReportPurchases() const
 {
 	const AgPBPurchaseRound &round = AgPB_PurchaseRound();
 	const AgPBPurchaseState &state = m_Purchases;
-	const char *gate = gpGlobals != NULL ? CurrentGate( *this, AgPB_GameMode(), round, gpGlobals->curtime ) : "inactive";
-	RouteReport( "buy round=%u stage=%s status=%s cash=%d zone=%d team-economy=%s plan=%s attempts=%d confirmed=%d spent=%d last=%s result=%s",
+	const char *gate = gpGlobals != NULL ? CurrentGate( *this, round, gpGlobals->curtime ) : "inactive";
+	RouteReport( "buy round=%u stage=%s status=%s cash=%d zone=%d plan=%s attempts=%d confirmed=%d spent=%d last=%s result=%s",
 		round.epoch, StageName( state.stage ), gate != NULL ? gate : state.status,
 		GetNetVarInt( "m_iAccount", -1 ), InBuyZone( *this ) ? 1 : 0,
-		state.teamCanBuy ? "ready" : "save", state.plan, state.attempted, state.confirmed, state.spent, state.lastItem, state.lastResult );
+		state.plan, state.attempted, state.confirmed, state.spent, state.lastItem, state.lastResult );
 }

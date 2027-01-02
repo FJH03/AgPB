@@ -42,8 +42,6 @@ public: // hooks
 	bf_write *Hook_RadioMessage(IRecipientFilter *filter, int message);
 	void Hook_RadioTempEntity(IRecipientFilter &filter, float delay, const void *sender, const SendTable *table, int classId);
 #endif
-	void Hook_ChatDispatch(const CCommand &args);
-	void Hook_ChatDispatchPost(const CCommand &args);
 
 public: // plugin metadata
 	const char *GetAuthor() { return PLUGIN_AUTHOR; }

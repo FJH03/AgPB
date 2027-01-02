@@ -4,7 +4,12 @@
  * game/server/cstrike/bot/cs_bot_nav.cpp and game/shared/obstacle_pushaway.cpp.
  * AgPB implementation is MITNC-1.0; it uses only public engine interfaces.
  */
+#include "ze_entity_io.h"
+#include <climits>
+#include <unordered_set>
+#include <cfloat>
 #include <tier1/strtools.h>
+#include <tier1/convar.h>
 #include <mathlib/mathlib.h>
 #include <engine/ICollideable.h>
 #include <gametrace.h>
@@ -14,6 +19,7 @@
 #include <worldsize.h>
 
 #include "obstacle.h"
+#include "prop_avoidance.h"
 #include "route_control.h"
 #include "waypoint.h"
 
@@ -90,6 +96,230 @@ static bool ReadKeyInt( const BotEngineContext &ctx, edict_t *entity, const char
 	return true;
 }
 
+// The graph is immutable during a map. Resolve every instance by full EHANDLE:
+// a point_template can spawn the same Hammer entity at several locations.
+namespace
+{
+AgPBIO::Graph mapIO;
+struct Instance { int source; uintp handle; };
+std::vector<Instance> instances, switches, passages, floors;
+std::vector<uintp> teleports;
+std::unordered_set<uintp> activeSweeps, pressedButtons;
+
+// Source exposes the OnPressed output but no replicated "used" field.
+// The optional SourceMod observer can acknowledge existing map buttons only.
+void ObservePress( IConVar *var, const char *, float )
+{
+	if ( !gpGlobals || mapIO.buttonGroups.empty() ) return;
+	const int index = static_cast<ConVar *>( var )->GetInt();
+	if ( index <= gpGlobals->maxClients || index >= gpGlobals->maxEntities ) return;
+	for ( const Instance &button : instances )
+		if ( NetVar_HandleEntry( button.handle ) == index && mapIO.entities[button.source].type == "func_button" )
+			pressedButtons.insert( button.handle );
+}
+
+ConVar agpb_ze_pressed( "agpb_ze_pressed", "", FCVAR_GAMEDLL | FCVAR_HIDDEN | FCVAR_DONTRECORD,
+	"Observed ZE button output (edict and game tick).", ObservePress );
+float nextRefresh = 0.0f;
+std::unordered_map<uintp, float> retryAfter;
+
+int MapEntity( const BotEngineContext &ctx, edict_t *entity )
+{
+	int id = 0;
+	if ( !ReadKeyInt( ctx, entity, "hammerid", id ) ) return -1;
+	const int source = mapIO.ByHammer( id );
+	const char *type = entity->GetClassName();
+	return source >= 0 && type != NULL && !V_stricmp( mapIO.entities[source].type.c_str(), type ) ? source : -1;
+}
+
+edict_t *LiveEntity( const BotEngineContext &ctx, uintp handle )
+{
+	if ( !NetVar_HandleIsValid( handle ) ) return NULL;
+	const int index = NetVar_HandleEntry( handle );
+	if ( index <= 0 || index >= gpGlobals->maxEntities ) return NULL;
+	edict_t *entity = ctx.pEngine->PEntityOfEntIndex( index );
+	return entity != NULL && !entity->IsFree() && AgPB_RefEHandle( entity ) == handle ? entity : NULL;
+}
+
+void RefreshInstances( const BotEngineContext &ctx )
+{
+	if ( gpGlobals->curtime < nextRefresh ) return;
+	nextRefresh = gpGlobals->curtime + 0.15f;
+	instances.clear();
+	switches.clear();
+	passages.clear();
+	floors.clear();
+	teleports.clear();
+	for ( int i = gpGlobals->maxClients + 1; i < gpGlobals->maxEntities; ++i )
+	{
+		edict_t *entity = ctx.pEngine->PEntityOfEntIndex( i );
+		if ( entity == NULL || entity->IsFree() || entity->GetUnknown() == NULL ) continue;
+		const char *name = entity->GetClassName();
+		if ( !name || ( V_stricmp( name, "func_breakable" ) && V_stricmp( name, "func_button" ) &&
+		     V_stricmp( name, "func_rot_button" ) && V_stricmp( name, "func_door" ) &&
+		     V_stricmp( name, "func_physbox" ) && V_stricmp( name, "func_physbox_multiplayer" ) &&
+		     V_stricmp( name, "func_door_rotating" ) && V_stricmp( name, "prop_door_rotating" ) &&
+		     V_stricmp( name, "trigger_once" ) && V_stricmp( name, "trigger_multiple" ) &&
+		     V_stricmp( name, "trigger_teleport" ) && V_stricmp( name, "func_brush" ) &&
+		     ( mapIO.deliveries.empty() || V_strnicmp( name, "weapon_", 7 ) ) ) ) continue;
+		const int source = MapEntity( ctx, entity );
+		const uintp handle = AgPB_RefEHandle( entity );
+		if ( !V_stricmp( name, "trigger_teleport" ) )
+		{
+			teleports.push_back( handle );
+			ICollideable *shape = entity->GetCollideable();
+			if ( shape && ( shape->GetSolidFlags() & FSOLID_TRIGGER ) ) activeSweeps.insert( handle );
+		}
+		if ( source < 0 ) continue;
+		instances.push_back( { source, handle } );
+		if ( mapIO.entities[source].advances ) switches.push_back( { source, handle } );
+		if ( !mapIO.PassageControls( source ).empty() ) passages.push_back( { source, handle } );
+		if ( !mapIO.SupportControls( source ).empty() ) floors.push_back( { source, handle } );
+	}
+	for ( auto it = retryAfter.begin(); it != retryAfter.end(); )
+		if ( it->second <= gpGlobals->curtime ) it = retryAfter.erase( it );
+		else ++it;
+}
+}
+
+// A disabled trigger is absent from trigger enumeration. Its brush can
+// still be clipped directly while humans wait for the map to enable it.
+bool AgPB_InsideTeleport( const BotEngineContext &ctx, ICollideable *trigger, const Vector &from, const Vector &to )
+{
+	const Vector center( 0.0f, 0.0f, AgPB_HullDuckHeight() * 0.5f );
+	Ray_t ray;
+	ray.Init( from + center, to + center );
+	trace_t hit;
+	ctx.pTrace->ClipRayToCollideable( ray, MASK_ALL, trigger, &hit );
+	return hit.allsolid;
+}
+
+ICollideable *AgPB_TeleportAt( const BotEngineContext &ctx, const Vector &point )
+{
+	if ( !gpGlobals || !ctx.pTrace || !ctx.pEngine ) return NULL;
+	RefreshInstances( ctx );
+	ICollideable *best = NULL;
+	float area = FLT_MAX;
+	for ( uintp handle : teleports )
+	{
+		edict_t *entity = LiveEntity( ctx, handle );
+		if ( !entity ) continue;
+		ICollideable *trigger = entity->GetCollideable();
+		if ( trigger == NULL ) continue;
+		const Vector size = trigger->OBBMaxs() - trigger->OBBMins();
+		if ( size.x * size.y >= area ) continue;
+		Vector local;
+		VectorITransform( point + Vector( 0, 0, AgPB_HullDuckHeight() * 0.5f ),
+		                  trigger->CollisionToWorldTransform(), local );
+		if ( !local.WithinAABox( trigger->OBBMins(), trigger->OBBMaxs() ) ||
+		     !AgPB_InsideTeleport( ctx, trigger, point, point ) ) continue;
+		area = size.x * size.y;
+		best = trigger;
+	}
+	return best;
+}
+
+const AgPBIO::Graph &AgPB_RouteIO() { return mapIO; }
+bool AgPB_ButtonPressed( uintp handle ) { return pressedButtons.count( handle ) != 0; }
+
+edict_t *AgPB_MapInstance( const BotEngineContext &ctx, int source )
+{
+	RefreshInstances( ctx );
+	edict_t *result = NULL;
+	for ( const Instance &live : instances )
+	{
+		if ( live.source != source ) continue;
+		edict_t *entity = LiveEntity( ctx, live.handle );
+		if ( !entity ) continue;
+		if ( result ) return NULL; // Ambiguous template instances.
+		result = entity;
+	}
+	return result;
+}
+
+bool AgPB_OutsideSweep( const BotEngineContext &ctx, uintp handle, const Vector &feet )
+{
+	edict_t *entity = LiveEntity( ctx, handle );
+	ICollideable *shape = entity ? entity->GetCollideable() : NULL;
+	if ( !shape || !ctx.pTrace ) return false;
+	Ray_t ray;
+	ray.Init( feet, feet, Vector( -20, -20, 1 ), Vector( 20, 20, AgPB_HullStandHeight() ) );
+	trace_t hit;
+	ctx.pTrace->ClipRayToCollideable( ray, MASK_ALL, shape, &hit );
+	return !hit.DidHit();
+}
+
+// A shelter is a hole in a teleport brush, not a teleporter entrance.
+// Clip the actual compound brush; its enclosing AABB contains both.
+uintp AgPB_ShelterSweep( const BotEngineContext &ctx, const Vector &center, float radius )
+{
+	if ( radius <= 0 || !ctx.pTrace ) return (uintp)INVALID_EHANDLE_INDEX;
+	RefreshInstances( ctx );
+	for ( uintp handle : teleports )
+	{
+		edict_t *entity = LiveEntity( ctx, handle );
+		ICollideable *shape = entity ? entity->GetCollideable() : NULL;
+		if ( !shape || !AgPB_OutsideSweep( ctx, handle, center ) ) continue;
+		Vector local;
+		VectorITransform( center + Vector( 0, 0, 32 ), shape->CollisionToWorldTransform(), local );
+		if ( !local.WithinAABox( shape->OBBMins(), shape->OBBMaxs() ) ) continue;
+		for ( float span = radius * 2; span <= radius * 16; span *= 2 )
+		{
+			const Vector x( span, 0, 0 ), y( 0, span, 0 );
+			const auto inside = [&]( const Vector &p ) { return AgPB_InsideTeleport( ctx, shape, p, p ); };
+			if ( inside( center + x ) && inside( center - x ) && inside( center + y ) && inside( center - y ) )
+				return handle;
+		}
+	}
+	return (uintp)INVALID_EHANDLE_INDEX;
+}
+
+bool AgPB_SweepPassed( const BotEngineContext &ctx, uintp handle )
+{
+	edict_t *entity = LiveEntity( ctx, handle );
+	ICollideable *shape = entity ? entity->GetCollideable() : NULL;
+	if ( !shape ) return true;
+	if ( shape->GetSolidFlags() & FSOLID_TRIGGER )
+	{
+		activeSweeps.insert( handle );
+		return false;
+	}
+	return activeSweeps.count( handle ) != 0;
+}
+
+void AgPB_ResetRouteIO()
+{
+	instances.clear();
+	switches.clear();
+	passages.clear();
+	floors.clear();
+	teleports.clear();
+	activeSweeps.clear();
+	pressedButtons.clear();
+	nextRefresh = 0;
+	retryAfter.clear();
+}
+
+void AgPB_LoadRouteIO( IVEngineServer *server )
+{
+	AgPB_ResetRouteIO();
+	mapIO = AgPBIO::Graph();
+	const char *data = server != NULL ? server->GetMapEntitiesString() : NULL;
+	char key[128], value[4096];
+	while ( data != NULL && ( data = server->ParseFile( data, key, sizeof( key ) ) ) != NULL )
+	{
+		if ( V_strcmp( key, "{" ) != 0 ) break;
+		mapIO.entities.emplace_back();
+		while ( ( data = server->ParseFile( data, key, sizeof( key ) ) ) != NULL && V_strcmp( key, "}" ) != 0 )
+		{
+			data = server->ParseFile( data, value, sizeof( value ) );
+			if ( data == NULL ) return;
+			mapIO.entities.back().Read( key, value );
+		}
+	}
+	mapIO.Build();
+}
+
 static bool ReadKeyFloat( const BotEngineContext &ctx, edict_t *entity, const char *key, float &value )
 {
 	CBaseEntity *base = static_cast<CBaseEntity *>( AgPB_EntityBase( entity ) );
@@ -140,7 +370,7 @@ static bool OutsideOwnBlast( const BotEngineContext &ctx, edict_t *self, const A
 		AgPBPropAvoid::OutsideOwnBlast( DistanceSquaredToBounds( target.center, low, high ), target.blastRadius );
 }
 
-static void Classify( const BotEngineContext &ctx, AgPBObstacle &result, int durableBrushHealthLimit = 0 )
+static void Classify( const BotEngineContext &ctx, AgPBObstacle &result, int durableBrushHealthLimit, edict_t *shooter )
 {
 	if ( result.entity == NULL || result.entity->IsFree() || result.entity->GetUnknown() == NULL )
 	{
@@ -196,14 +426,20 @@ static void Classify( const BotEngineContext &ctx, AgPBObstacle &result, int dur
 		ReadKeyInt( ctx, result.entity, "physicsmode", physicsMode ) && physicsMode != kSolidPhysicsMode;
 	const bool largeDamageRequired = ReadKeyInt( ctx, result.entity, "minhealthdmg", minDamage ) && minDamage >= 50;
 	bool canTakeDamage = !result.damageKnown || result.damage == DAMAGE_YES;
-	if ( physicsBrush )
+	if ( physicsBrush || ( brush && !surface ) )
 	{
 		int spawnFlags = 0;
-		const bool spawnFlagsKnown = ReadInt( result.entity, "m_spawnflags", spawnFlags ) ||
+		const bool known = ReadInt( result.entity, "m_spawnflags", spawnFlags ) ||
 			ReadKeyInt( ctx, result.entity, "spawnflags", spawnFlags );
-		// CPhysBox enables damage for positive health unless it is trigger-only.
-		canTakeDamage = canTakeDamage &&
-			( spawnFlagsKnown ? ( spawnFlags & kBreakTriggerOnly ) == 0 : result.damageKnown );
+		canTakeDamage = canTakeDamage && ( known ? ( spawnFlags & kBreakTriggerOnly ) == 0 : result.damageKnown );
+		const int source = MapEntity( ctx, result.entity );
+		if ( source >= 0 )
+		{
+			const AgPBIO::Entity &rule = mapIO.entities[source];
+			if ( rule.immune || ( !known && ( rule.flags & kBreakTriggerOnly ) ) ||
+			     ( shooter && !rule.Allows( AgPB_ReadNetVarInt( shooter, "m_iTeamNum", -1 ) ) ) )
+				canTakeDamage = false;
+		}
 	}
 	// An intact physics object can have zero health. Require known positive health.
 	const bool physicsBreakable = ( physics || physicsBrush ) &&
@@ -212,14 +448,12 @@ static void Classify( const BotEngineContext &ctx, AgPBObstacle &result, int dur
 		!nonSolidPhysics && !largeDamageRequired && canTakeDamage;
 	const bool canClear = admissible &&
 		( !result.healthKnown || ( ( surface || result.health > 0 ) && result.health <= 200 ) );
-	if ( durableBrushHealthLimit && admissible && brush && !surface && result.healthKnown &&
+	if ( durableBrushHealthLimit && admissible && ( brush || ( physicsBrush && durableBrushHealthLimit == INT_MAX ) ) &&
+	     !surface && result.healthKnown &&
 	     result.health > 0 && result.health < durableBrushHealthLimit )
 	{
-		int spawnFlags = 0, explosion = 0;
-		const bool spawnFlagsKnown = ReadInt( result.entity, "m_spawnflags", spawnFlags ) ||
-			ReadKeyInt( ctx, result.entity, "spawnflags", spawnFlags );
-		result.durableBrush = spawnFlagsKnown && ( spawnFlags & kBreakTriggerOnly ) == 0 &&
-			ReadKeyInt( ctx, result.entity, "explodemagnitude", explosion ) && explosion == 0;
+		int explosion = 0;
+		result.durableBrush = ReadKeyInt( ctx, result.entity, "explodemagnitude", explosion ) && explosion == 0;
 	}
 	const bool explosive = physics && canClear && ExplosionProperties( ctx, result.entity, result.blastRadius );
 	result.breakableCandidate = canClear && !explosive;
@@ -229,13 +463,23 @@ static void Classify( const BotEngineContext &ctx, AgPBObstacle &result, int dur
 class CObstacleTraceFilter : public CTraceFilter
 {
 public:
-	explicit CObstacleTraceFilter( IHandleEntity *ignore ) : m_Ignore( ignore ) {}
-	bool ShouldHitEntity( IHandleEntity *entity, int ) { return entity != m_Ignore; }
+	explicit CObstacleTraceFilter( IHandleEntity *ignore, bool forecast = false ) :
+		m_Ignore( ignore ), m_Forecast( forecast ) {}
+	bool ShouldHitEntity( IHandleEntity *entity, int )
+	{
+		if ( entity == m_Ignore ) return false;
+		if ( !m_Forecast || !entity || !gpGlobals ) return true;
+		// A moving teammate cannot predict a blind corner. Actual shots still trace players.
+		const int index = NetVar_HandleEntry( NetVar_HandleValue( entity->GetRefEHandle() ) );
+		return index <= 0 || index > gpGlobals->maxClients;
+	}
 private:
 	IHandleEntity *m_Ignore;
+	bool m_Forecast;
 };
 
-void AgPB_ClassifyObstacle( const BotEngineContext &ctx, edict_t *entity, AgPBObstacle &result, int durableBrushHealthLimit )
+void AgPB_ClassifyObstacle( const BotEngineContext &ctx, edict_t *entity, AgPBObstacle &result,
+                            int durableBrushHealthLimit, edict_t *shooter )
 {
 	result = AgPBObstacle();
 	if ( entity == NULL || entity->IsFree() || ctx.pTrace == NULL ) return;
@@ -248,22 +492,172 @@ void AgPB_ClassifyObstacle( const BotEngineContext &ctx, edict_t *entity, AgPBOb
 	result.collisionGroup = collide->GetCollisionGroup();
 	VectorTransform( ( collide->OBBMins() + collide->OBBMaxs() ) * 0.5f,
 	                 collide->CollisionToWorldTransform(), result.center );
-	Classify( ctx, result, durableBrushHealthLimit );
+	Classify( ctx, result, durableBrushHealthLimit, shooter );
 }
 
-bool AgPB_ObstacleAimClear( const BotEngineContext &ctx, edict_t *self, edict_t *target,
-                            const Vector &eye, const Vector &point )
+static bool AimHitsEntity( const BotEngineContext &ctx, edict_t *self, edict_t *target, unsigned int mask,
+                            const Vector &eye, const Vector &point, bool forecast )
 {
 	if ( ctx.pTrace == NULL || ctx.pGameEnts == NULL || target == NULL ) return false;
 	Vector direction = point - eye;
 	if ( VectorNormalize( direction ) < 0.01f ) return false;
 	Ray_t ray;
 	ray.Init( eye, point + direction * 8.0f );
-	CObstacleTraceFilter filter( EntityHandle( self ) );
+	CObstacleTraceFilter filter( EntityHandle( self ), forecast );
 	trace_t trace;
-	ctx.pTrace->TraceRay( ray, MASK_SHOT, &filter, &trace );
+	ctx.pTrace->TraceRay( ray, mask, &filter, &trace );
 	return !trace.startsolid && !trace.allsolid && trace.m_pEnt != NULL &&
 		ctx.pGameEnts->BaseEntityToEdict( trace.m_pEnt ) == target;
+}
+
+bool AgPB_ObstacleAimClear( const BotEngineContext &ctx, edict_t *self, edict_t *target,
+                            const Vector &eye, const Vector &point, bool forecast )
+{
+	return AimHitsEntity( ctx, self, target, MASK_SHOT, eye, point, forecast );
+}
+
+bool AgPB_UseAimClear( const BotEngineContext &ctx, edict_t *self, edict_t *target,
+                        const Vector &eye, const Vector &point )
+{
+	// CBasePlayer::FindUseEntity includes clip brushes in its CS use trace.
+	return AimHitsEntity( ctx, self, target, MASK_NPCSOLID_BRUSHONLY | MASK_OPAQUE_AND_NPCS, eye, point, false );
+}
+
+void AgPB_AttemptedControl( uintp handle, float delay )
+{
+	// Commands are attempts. Never infer a gate state or a counter value.
+	retryAfter[handle] = gpGlobals->curtime + clamp( delay + 0.75f, 1.5f, 8.0f );
+}
+
+bool AgPB_TimedDoorTrigger( const BotEngineContext &ctx, edict_t *self, edict_t *door,
+                            const Vector &point, uintp &trigger )
+{
+	trigger = (uintp)INVALID_EHANDLE_INDEX;
+	if ( !door ) return false;
+	const int source = mapIO.TimedDoorTrigger( MapEntity( ctx, door ), AgPB_ReadNetVarInt( self, "m_iTeamNum", -1 ) );
+	if ( source < 0 ) return false;
+	RefreshInstances( ctx );
+	bool elsewhere = false;
+	for ( const Instance &live : instances )
+	{
+		if ( live.source != source ) continue;
+		edict_t *entity = LiveEntity( ctx, live.handle );
+		ICollideable *shape = entity ? entity->GetCollideable() : NULL;
+		if ( !shape ) continue;
+		Ray_t ray;
+		ray.Init( point, point, Vector( -16, -16, 1 ), Vector( 16, 16, AgPB_HullDuckHeight() ) );
+		trace_t hit;
+		ctx.pTrace->ClipRayToCollideable( ray, MASK_ALL, shape, &hit );
+		if ( !hit.DidHit() ) { elsewhere = true; continue; }
+		if ( shape->GetSolidFlags() & FSOLID_TRIGGER ) trigger = live.handle;
+		return true;
+	}
+	// After the first touch the brush is removed. A live instance at a
+	// different location, on the other hand, needs normal control routing.
+	return !elsewhere;
+}
+
+void AgPB_RouteControls( const BotEngineContext &ctx, edict_t *self, const Vector &eye,
+                         edict_t *gate, std::vector<AgPBRouteControl> &options, bool missingFloor )
+{
+	options.clear();
+	if ( !gpGlobals || !ctx.pTrace || !ctx.pEngine || !ctx.pServerTools || !ctx.pGameEnts ||
+	     mapIO.entities.empty() ) return;
+	const int goal = gate ? MapEntity( ctx, gate ) : -1;
+	const auto &links = missingFloor ? mapIO.SupportControls( goal ) : mapIO.PassageControls( goal );
+	if ( gate && links.empty() ) return;
+	RefreshInstances( ctx );
+	const int team = AgPB_ReadNetVarInt( self, "m_iTeamNum", -1 );
+	for ( const Instance &live : gate ? instances : switches )
+	{
+		const AgPBIO::Entity &rule = mapIO.entities[live.source];
+		if ( !rule.Allows( team ) || retryAfter.count( live.handle ) ) continue;
+		const AgPBIO::Control *link = NULL;
+		if ( gate )
+		{
+			for ( const auto &control : links )
+				if ( !control.conditional && control.source == live.source ) { link = &control; break; }
+			if ( !link ) continue;
+		}
+		edict_t *entity = LiveEntity( ctx, live.handle );
+		ICollideable *shape = entity ? entity->GetCollideable() : NULL;
+		if ( !shape ) continue;
+		const auto action = link ? link->action : AgPBIO::Action::Shoot;
+		if ( action == AgPBIO::Action::Touch && rule.type.compare( 0, 8, "trigger_" ) == 0 &&
+		     !( shape->GetSolidFlags() & FSOLID_TRIGGER ) ) continue;
+
+		AgPBObstacle wall;
+		Vector local, closest;
+		VectorITransform( eye, shape->CollisionToWorldTransform(), local );
+		CalcClosestPointOnAABB( shape->OBBMins(), shape->OBBMaxs(), local, closest );
+		VectorTransform( closest, shape->CollisionToWorldTransform(), wall.aimPosition );
+		const float distance = ( wall.aimPosition - eye ).Length();
+		if ( !IsFinite( distance ) || ( !gate && distance > 2400.0f ) ) continue;
+		if ( action == AgPBIO::Action::Shoot )
+		{
+			const Vector surface = wall.aimPosition;
+			AgPB_ClassifyObstacle( ctx, entity, wall, INT_MAX, self );
+			if ( !wall.durableBrush ) continue;
+			wall.aimPosition = wall.center;
+			wall.visible = AgPB_ObstacleAimClear( ctx, self, entity, eye, wall.center );
+			if ( !wall.visible )
+			{
+				wall.aimPosition = surface;
+				wall.visible = AgPB_ObstacleAimClear( ctx, self, entity, eye, surface );
+			}
+		}
+		else
+		{
+			wall.entity = entity;
+			wall.handle = live.handle;
+			wall.found = true;
+			VectorTransform( ( shape->OBBMins() + shape->OBBMaxs() ) * 0.5f,
+			                 shape->CollisionToWorldTransform(), wall.center );
+			wall.visible = action == AgPBIO::Action::Use &&
+				AgPB_UseAimClear( ctx, self, entity, eye, wall.aimPosition );
+		}
+		wall.pathDistance = distance;
+		options.push_back( { wall, action, link ? link->steps : 0, link ? link->delay : 0,
+		                     link ? link->counter : -1, live.source } );
+	}
+}
+
+edict_t *AgPB_StageGate( const BotEngineContext &ctx, int source, const std::vector<AgPBRouteSpan> &spans,
+                          bool duck, AgPBRouteSpan &blocked )
+{
+	// Reuse the live instance snapshot from AgPB_RouteControls. A relay to
+	// some other corridor alone is insufficient evidence to stop here.
+	if ( spans.empty() ) return NULL;
+	for ( const Instance &live : passages )
+	{
+		const auto &links = mapIO.PassageControls( live.source );
+		bool opens = false;
+		for ( const auto &link : links )
+			if ( link.source == source && link.action == AgPBIO::Action::Shoot &&
+			     link.counter < 0 && !link.conditional ) { opens = true; break; }
+		if ( !opens ) continue;
+		edict_t *gate = LiveEntity( ctx, live.handle );
+		if ( !gate || !gate->GetCollideable() ) continue;
+		const auto &rule = mapIO.entities[live.source];
+		const bool portal = rule.type == "trigger_teleport";
+		if ( portal && !rule.Allows( 3 ) ) continue;
+		Vector lo, hi;
+		gate->GetCollideable()->WorldSpaceSurroundingBounds( &lo, &hi );
+		lo -= Vector( 16, 16, AgPB_HullStandHeight() );
+		hi += Vector( 16, 16, 0 );
+		for ( const auto &span : spans )
+		{
+			const Vector &a = span.from, &b = span.to;
+			if ( MAX( a.x, b.x ) < lo.x || MIN( a.x, b.x ) > hi.x ||
+			     MAX( a.y, b.y ) < lo.y || MIN( a.y, b.y ) > hi.y ||
+			     MAX( a.z, b.z ) < lo.z || MIN( a.z, b.z ) > hi.z ) continue;
+			if ( !AgPB_GateClosed( ctx, gate, span.from, span.to, duck ) ) continue;
+			if ( portal && !AgPB_InsideTeleport( ctx, gate->GetCollideable(), span.to, span.to ) ) continue;
+			blocked = span;
+			return gate;
+		}
+	}
+	return NULL;
 }
 
 bool AgPB_ObstacleMeleeClear( const BotEngineContext &ctx, edict_t *self, edict_t *target,
@@ -376,7 +770,7 @@ public:
 		{
 			// As in ZBot's CBotBreakableEnumerator, filter before accepting a
 			// candidate. Also skip unsafe shots instead of losing later targets.
-			Classify( m_Ctx, candidate, m_DurableBrushHealthLimit );
+			Classify( m_Ctx, candidate, m_DurableBrushHealthLimit, m_Self );
 			const bool explosive = m_Probe == ObstacleProbe::Explosive;
 			const bool shootable = explosive ? candidate.explosiveCandidate :
 				candidate.breakableCandidate || candidate.durableBrush;
@@ -469,7 +863,7 @@ static bool ScanPath( const BotEngineContext &ctx, edict_t *self,
 			result.expanded = expanded || contact;
 			if ( probe == ObstacleProbe::Solid )
 			{
-				Classify( ctx, result );
+				Classify( ctx, result, 0, self );
 
 				Ray_t sight;
 				sight.Init( eye, result.center );
@@ -618,7 +1012,7 @@ private:
 	const BotEngineContext &m_Ctx;
 };
 
-bool AgPB_HasGroundSupport( const BotEngineContext &ctx, const Vector &from, const Vector &to )
+static bool ProbeSupport( const BotEngineContext &ctx, const Vector &from, const Vector &to, Vector *gap )
 {
 	const auto withinWorld = []( const Vector &position ) {
 		return position.IsValid() && fabsf( position.x ) <= MAX_COORD_FLOAT &&
@@ -640,6 +1034,7 @@ bool AgPB_HasGroundSupport( const BotEngineContext &ctx, const Vector &from, con
 		ray.Init( position + height, position - height );
 		trace_t hit;
 		ctx.pTrace->TraceRay( ray, MASK_PLAYERSOLID, &filter, &hit );
+		if ( gap && !hit.DidHit() ) *gap = position;
 		if ( hit.startsolid || hit.allsolid || !IsFinite( hit.fraction ) ||
 		     hit.fraction < 0.0f || hit.fraction >= 1.0f ||
 		     !IsFinite( hit.plane.normal.z ) || hit.plane.normal.z < 0.7f ) return false;
@@ -719,6 +1114,92 @@ static void NavigationHullTrace( const BotEngineContext &ctx, IHandleEntity *sel
 static edict_t *NavigationHitEntity( const BotEngineContext &ctx, const trace_t &hit )
 {
 	return ctx.pGameEnts != NULL && hit.m_pEnt != NULL ? ctx.pGameEnts->BaseEntityToEdict( hit.m_pEnt ) : NULL;
+}
+
+edict_t *AgPB_BlockedGate( const BotEngineContext &ctx, edict_t *self, const Vector &from,
+                           const Vector *points, int count, bool duck, Vector &blockedFrom, Vector &blockedTo,
+                           float &gateDistance, bool fullLink )
+{
+	if ( !gpGlobals || !ctx.pTrace || !ctx.pGameEnts || !points || mapIO.entities.empty() ) return NULL;
+	const Vector mins( -16, -16, kProbeBottom ), maxs( 16, 16, duck ? AgPB_HullDuckHeight() : AgPB_HullStandHeight() );
+	Vector start = from;
+	// A failed support check identifies a specific edge. Probe its full
+	// length once. Ordinary look-ahead stays bounded on every scan.
+	const float limit = fullLink && count == 1 ? ( points[0] - from ).Length() : kFarDistance;
+	float left = limit;
+	for ( int i = 0; i < count && left > 0; ++i )
+	{
+		const Vector delta = points[i] - start;
+		const float length = delta.Length();
+		if ( length < 0.1f ) continue;
+		const Vector end = start + delta * MIN( 1.0f, left / length );
+		trace_t hit;
+		NavigationHullTrace( ctx, EntityHandle( self ), start, end, mins, maxs, hit, NULL, gpGlobals->maxClients );
+		if ( hit.DidHit() )
+		{
+			edict_t *entity = NavigationHitEntity( ctx, hit );
+			if ( !entity || entity->IsFree() || mapIO.PassageControls( MapEntity( ctx, entity ) ).empty() ) return NULL;
+			AgPBObstacle obstacle;
+			AgPB_ClassifyObstacle( ctx, entity, obstacle, INT_MAX, self );
+			blockedFrom = start;
+			blockedTo = end;
+			// Directly destructible gates belong to the normal path probe.
+			if ( obstacle.breakableCandidate || obstacle.durableBrush ) return NULL;
+			gateDistance = limit - left + hit.fraction * MIN( length, left );
+			return entity;
+		}
+		left -= length;
+		start = end;
+	}
+	return NULL;
+}
+
+bool AgPB_HasGroundSupport( const BotEngineContext &ctx, const Vector &from, const Vector &to )
+{
+	return ProbeSupport( ctx, from, to, NULL );
+}
+
+edict_t *AgPB_MissingFloor( const BotEngineContext &ctx, const Vector &from, const Vector &to )
+{
+	if ( !gpGlobals || !ctx.pEngine || !ctx.pTrace ) return NULL;
+	RefreshInstances( ctx );
+	if ( floors.empty() ) return NULL;
+	Vector gap;
+	gap.Invalidate();
+	if ( ProbeSupport( ctx, from, to, &gap ) || !gap.IsValid() ) return NULL;
+
+	// Disabled brushes are absent from the walk trace. Clip only those
+	// with an Enable chain, at the unsupported sample, never across a jump.
+	const Vector height( 0, 0, 18.1f );
+	Ray_t ray;
+	ray.Init( gap + height, gap - height );
+	for ( const Instance &live : floors )
+	{
+		edict_t *floor = LiveEntity( ctx, live.handle );
+		ICollideable *shape = floor ? floor->GetCollideable() : NULL;
+		if ( !shape || !( shape->GetSolidFlags() & FSOLID_NOT_SOLID ) ) continue;
+		trace_t hit;
+		ctx.pTrace->ClipRayToCollideable( ray, MASK_PLAYERSOLID, shape, &hit );
+		if ( hit.DidHit() && !hit.startsolid && !hit.allsolid && hit.plane.normal.z >= 0.7f ) return floor;
+	}
+	return NULL;
+}
+
+bool AgPB_GateClosed( const BotEngineContext &ctx, edict_t *gate, const Vector &from,
+                       const Vector &to, bool duck, bool missingFloor )
+{
+	if ( !gate || gate->IsFree() || !gate->GetCollideable() || !ctx.pTrace ) return false;
+	ICollideable *shape = gate->GetCollideable();
+	if ( missingFloor ) return ( shape->GetSolidFlags() & FSOLID_NOT_SOLID ) != 0;
+	if ( gate->GetClassName() && !V_stricmp( gate->GetClassName(), "trigger_teleport" ) )
+		return !( shape->GetSolidFlags() & FSOLID_TRIGGER );
+	if ( !AgPB_BlocksWalkHull( shape ) ) return false;
+	Ray_t ray;
+	ray.Init( from, to, Vector( -16, -16, kProbeBottom ),
+	          Vector( 16, 16, duck ? AgPB_HullDuckHeight() : AgPB_HullStandHeight() ) );
+	trace_t hit;
+	ctx.pTrace->ClipRayToCollideable( ray, MASK_PLAYERSOLID, shape, &hit );
+	return hit.DidHit();
 }
 
 uintp AgPB_RouteDoor( const BotEngineContext &ctx, edict_t *self,

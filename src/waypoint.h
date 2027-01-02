@@ -86,12 +86,12 @@ float AgPB_HullDuckHeight();
 #define AgPB_WP_LIFT          ( 1u << 1 )    // 等电梯降落再靠近
 #define AgPB_WP_CROUCH        ( 1u << 2 )    // 必须蹲着才能到
 #define AgPB_WP_CROSSING      ( 1u << 3 )    // 穿越点（目标是路点本身）
-#define AgPB_WP_GOAL          ( 1u << 4 )    // 任务目标点（炸弹点/人质点）
+#define AgPB_WP_GOAL          ( 1u << 4 )    // ZE 逃生终点
 #define AgPB_WP_LADDER        ( 1u << 5 )    // 这个路点在梯子上
 #define AgPB_WP_RESCUE        ( 1u << 6 )    // 人质救援点
-#define AgPB_WP_CAMP          ( 1u << 7 )    // 蹲守点
+#define AgPB_WP_CAMP          ( 1u << 7 )    // 防守站位
 #define AgPB_WP_DJUMP         ( 1u << 9 )    // 连跳点
-#define AgPB_WP_ZMHMCAMP      ( 1u << 10 )   // CS-EBOT WAYPOINT_ZMHMCAMP，ZE 人类开局目标
+#define AgPB_WP_HUMAN_START ( 1u << 10 )   // CS-EBOT WAYPOINT_ZMHMCAMP，ZE 人类开局目标
 #define AgPB_WP_AVOID         ( 1u << 11 )   // 尽量避开
 #define AgPB_WP_USEBUTTON     ( 1u << 12 )   // 需要按按钮
 #define AgPB_WP_FALLRISK      ( 1u << 17 )   // 在这个点上不要侧移
@@ -122,12 +122,26 @@ struct AgPBPath
 	Vector          origin;
 	unsigned int    flags;
 	unsigned char   radius;          // 到达判定半径
-	unsigned char   mesh;            // 所属分组（EBot 用来做区域划分）
+	unsigned char   mesh;            // ZE 人类必经顺序，0 不排序，人类出生点标记已完成阶段
 	short           index[AgPB_WP_MAX_PATH_INDEX];              // 邻居路点下标，-1 = 空槽
 	unsigned short  connectionFlags[AgPB_WP_MAX_PATH_INDEX];    // 每个邻居对应的 PATHFLAG_*
 	float           gravity;         // 该点的重力，弹道跳要用
 	Vector          connectionVelocity[AgPB_WP_MAX_PATH_INDEX]; // SyPB authored launch velocity per directed jump.
 	AgPBTransport   transport;       // 仅 TRANSPORT，另存于 .agpt
+};
+
+namespace AgPBZE { struct RouteDistances; }
+
+// Optional result of an unsuccessful route query. The unsupported edge is
+// evidence for a gate probe only. It is never part of the walkable path.
+struct AgPBBlockedApproach
+{
+	explicit AgPBBlockedApproach( AgPBZE::RouteDistances &routes ) : distances( routes ) {}
+	AgPBZE::RouteDistances &distances;
+	CUtlVector<int> path;
+	// Reused only within this bot's query for one objective.
+	CUtlVector<unsigned char> exhausted;
+	int next = -1;
 };
 
 /**
@@ -150,6 +164,7 @@ public:
 	void Clear();
 
 	int  Count() const { return m_Paths.Count(); }
+	unsigned int Revision() const { return m_Revision; }
 	bool IsValid( int i ) const { return ( i >= 0 && i < m_Paths.Count() ); }
 
 	const AgPBPath *Get( int i ) const;
@@ -228,7 +243,7 @@ public:
 	 */
 	bool FindPath( int iStart, int iGoal, CUtlVector< int > &outPath,
 	               int iTeam = 0, int iAvoidWaypoint = -1, int allowedTransport = AgPB_AnyTransport,
-	               int ebotBotIndex = -1, float *pathCost = NULL );
+	               int ebotBotIndex = -1, float *pathCost = NULL, AgPBBlockedApproach *approach = NULL );
 
 	/**
 	 * 单源最短路径：沿路点图从 iSource 出发到所有点的代价。
@@ -279,6 +294,7 @@ private:
 	mutable CUtlMap<int, bool, int> m_GroundSupport{ DefLessFunc( int ) };
 	mutable int m_iGroundSupportTick = -1;
 	unsigned int m_FileVersion;
+	unsigned int m_Revision = 0;
 	int m_iTransportCount;
 
 	char m_szMapName[64];

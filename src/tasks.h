@@ -1,5 +1,5 @@
 /*
- * AgPB normal-mode task scheduler.
+ * AgPB task scheduler.
  *
  * Adapted from SyPB Project SyPB/SyPB_BOT/include/core.h and
  * source/basecode.cpp (task IDs, desire arbitration, resumable tasks).
@@ -20,39 +20,25 @@
 
 enum class AgPBTaskId
 {
-	Normal,
+	Idle,
 	MoveToPosition,
-	Investigate,
-	Camp,
 	Pause,
 	DestroyBreakable,
-	PlantBomb,
-	DefuseBomb,
-	PickupBomb,
-	RescueHostage,
-	EscortHostages,
-	EscapeBomb,
-	AgentIntention,
-	PickupWeapon,
-	RadioOrder,
-	SeekCover
+	DeliverItem,
+	ActivateButton,
+	AgentIntention
 };
 
-// SyPB's normal-mode desire scale. The objective variants added for AgPB
-// share the original bomb-task level; callers may choose a different desire.
+// Default desires on SyPB's scale.
 namespace AgPBTaskPriority
 {
-	constexpr float Normal = 35.0f;
+	constexpr float Idle = 35.0f;
 	constexpr float Pause = 36.0f;
-	constexpr float Camp = 37.0f;
 	constexpr float MoveToPosition = 50.0f;
-	constexpr float Investigate = 55.0f;
-	constexpr float RadioOrder = 57.0f;
+	constexpr float DeliverItem = 55.0f;
+	constexpr float ActivateButton = 55.0f;
 	constexpr float AgentIntention = 60.0f;
-	constexpr float SeekCover = 85.0f;
-	constexpr float Objective = 89.0f;
 	constexpr float DestroyBreakable = 100.0f;
-	constexpr float EscapeBomb = 100.0f;
 }
 
 struct AgPBTask
@@ -86,7 +72,7 @@ class AgPBTaskStack
 public:
 	AgPBTaskStack();
 
-	// Normal is always present. References/pointers are invalidated by Push,
+	// Idle is always present. References/pointers are invalidated by Push,
 	// Complete, Remove, Expire, and Reset.
 	AgPBTask &Current();
 	const AgPBTask &Current() const;
@@ -112,7 +98,7 @@ public:
 	bool Remove( AgPBTaskId id );
 	bool RemoveToken( std::uint64_t token );
 	// Renew an existing finite lease without replacing its identity or priority.
-	// Normal and missing/stale tokens cannot be renewed.
+	// Idle and missing/stale tokens cannot be renewed.
 	bool RenewDeadline( std::uint64_t token, float deadline );
 	bool Expire( float now );
 	void Reset();

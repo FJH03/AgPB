@@ -47,7 +47,6 @@ enum AgPBMenuId
 	AgPB_MENU_BOT_APPEARANCE,
 	AgPB_MENU_BOT_KICK,
 	AgPB_MENU_BOT_WEAPONS,
-	AgPB_MENU_BOT_COMMANDS,
 	AgPB_MENU_WP_FLAGS3,
 	AgPB_MENU_WP_EXTRA_FLAGS,
 };
@@ -110,7 +109,6 @@ void AgPB_OpenBotControlMenu( edict_t *pClient );
 void AgPB_OpenBotFillMenu( edict_t *pClient );
 void AgPB_OpenBotPersonalityMenu( edict_t *pClient );
 void AgPB_EndRound( edict_t *pClient );
-bool AgPB_RequestBotDrop( edict_t *pClient, bool c4 );
 void AgPB_BotMenuDispatch( edict_t *pClient, int iMenuId, int iChoice );
 
 /** 控制台回落：把一份菜单打成文本。 */

@@ -30,15 +30,12 @@
 #include "game_mode.h"
 #include "tasks.h"
 #include "local_planner.h"
-#include "search_policy.h"
-#include "combat_movement.h"
 #include "jump_control.h"
 #include "ladder_control.h"
 #include "weapon_selection.h"
 #include "purchase_policy.h"
 #include "firing_policy.h"
-#include "player_avoidance.h"
-#include "prop_avoidance.h"
+#include "ze_rear_guard.h"
 #include "bot_communication.h"
 #include "waypoint.h"
 
@@ -102,6 +99,7 @@ public:
 
 	/** 每 tick 调用一次：处理入队/出生，并驱动引擎的命令链。 */
 	void Think( CGlobalVars *pGlobals );
+	static void AssignZERearGuard( const CUtlVector<CAgPB *> &bots, float now );
 
 	/**
 	 * 设置目标队伍并立即开始切换。
@@ -117,7 +115,6 @@ public:
 	int Index() const { return m_iIndex; }
 	int DesiredTeam() const { return m_iTeam; }
 	IPlayerInfo *PlayerInfo() const { return m_pInfo; }
-	bool RequestWeaponDrop( edict_t *client, bool c4 );
 
 	// -----------------------------------------------------------------------
 	// netvar 访问（M2）
@@ -212,16 +209,7 @@ public:
 	void ReportCombat() const;
 	void ReportWeaponSelection() const;
 	void ReportPurchases() const;
-	void ReportSearch() const;
-	void OnPerceptionEvent( edict_t *source, const Vector &eventOrigin, float now, float radius, float ttl );
-	bool QueueChat( AgPBChat cue, edict_t *speaker, bool teamOnly, float now, const char *text );
-	bool QueueIdleChat( float now );
-	void ReportPendingChat( float now ) const;
-	void ReleaseExternalChatDecision();
-	const char *AcceptChatReply( std::uint64_t id, unsigned int map, unsigned int round,
-		int userId, int botUserId, const char *text, float now );
 	bool QueueRadioOrder( AgPBRadio order, edict_t *issuer, float now );
-	bool FollowsRadioIssuer( uintp handle ) const;
 	void SendRadio( AgPBRadio call, float now );
 	bool SetSkill( int skill );
 	bool SetDifficulty( int difficulty );
@@ -264,6 +252,8 @@ private:
 
 	/** 每 tick 的"走路"部分：把路线翻译成 CUserCmd。 */
 	void UpdateRoute( CGlobalVars *pGlobals, CBotCmd &cmd, bool infectionSlowThink = false );
+	Vector ChooseWalkOffset( const AgPBPath &node, const AgPBPath *previous,
+	                         const AgPBPath *next, const Vector &position ) const;
 	bool UpdateInfectionRouteDoor( CGlobalVars *globals, const Vector &position, const Vector &waypoint,
 		const Vector &velocity, int waterLevel, bool waterExit, bool slowThink );
 	bool UpdateTransportRoute( CGlobalVars *globals, CBotCmd &cmd );
@@ -279,135 +269,92 @@ private:
 	bool BuildRoute( int goal, char *error, size_t maxlen );
 	bool FindRouteCandidate( int goal, CUtlVector<int> &path, char *error, size_t maxlen, int avoid = -1,
 		int allowedTransport = AgPB_AnyTransport, int requiredEntry = -1, float *pathCost = NULL,
-		bool infectionPath = false ) const;
+		bool infectionPath = false, AgPBBlockedApproach *approach = NULL ) const;
 	void AdoptRoute( int goal, const CUtlVector<int> &path );
 	void ClearRoute();
 	void UpdateTasks( CGlobalVars *globals, CBotCmd &cmd );
 	void UpdateAgentIntent( CGlobalVars *globals );
-	void PlanNormalTask( CGlobalVars *globals, bool urgentOnly = false );
-	void RefreshTaskPlan( CGlobalVars *globals );
-	bool PlanPlantedBombTask( CGlobalVars *globals, bool urgentOnly );
-	bool PlanWeaponPickup( CGlobalVars *globals );
-	void UpdateWeaponPickup( CGlobalVars *globals, CBotCmd &cmd );
-	void UpdateRequestedWeaponDrop( CGlobalVars *globals, CBotCmd &cmd );
-	void ResetWeaponPickup();
-	void FinishWeaponPickup( const AgPBTask &task, bool failed );
-	bool ReadWeaponPickupSlots( edict_t *(&slots)[2] ) const;
-	bool CanSeekWeaponPickup( float now ) const;
-	void ResetBombEscape();
-	bool ExecuteObjectiveTask( CGlobalVars *globals, CBotCmd &cmd );
-	bool NavigateTaskTo( const Vector &position, int preferredWaypoint, float interactionRange,
-	                     CGlobalVars *globals, CBotCmd &cmd );
 	void CompleteCurrentTask( const char *reason, bool failed = false );
-	bool TaskAimAt( edict_t *target, const Vector &point, CBotCmd &cmd ) const;
 	edict_t *FindOwnedWeapon( const char *classname ) const;
 	void ResetTaskUse();
-	void ResetAutonomy( float now );
-	void UpdateAutonomyEmotions( float now );
-	bool PlanAutonomousPatrol( CGlobalVars *globals );
-	bool ShouldCampAtGoal( int waypoint, float now ) const;
-	void RememberAutonomyGoal( int waypoint, float now );
-	void UpdateIdleLook( CGlobalVars *globals, CBotCmd &cmd );
-	void ResetSearch();
-	void RememberVisibleEnemy( edict_t *target, const Vector &point, float now );
-	bool PlanEnemyInvestigation( CGlobalVars *globals );
-	bool UpdateEnemyInvestigation( CGlobalVars *globals, CBotCmd &cmd );
-	bool UpdateEnemyMemoryLook( CGlobalVars *globals, CBotCmd &cmd );
 	bool CanWalkToTaskPosition( const Vector &position, bool crouch ) const;
-	bool CanCombatStep( const Vector &worldWish, bool crouch, float interval ) const;
 	AgPBJump::Conditions JumpLaunchConditions( CGlobalVars *globals ) const;
 	void PrepareRouteJump( CGlobalVars *globals, CBotCmd &cmd, const Vector &authored, const Vector &toward );
 	bool ApplyJumpLaunch( CGlobalVars *globals, CBotCmd &cmd, float &previousMaxSpeed );
-	int PickTaskWaypoint( const Vector &position, unsigned int requiredFlags = 0 ) const;
 	void ResetRouteProgress( float now );
 	void SuspendTaskActions( float now );
-	bool IsHoldingTaskPosition() const;
 	static bool NavigationRequiresCrouch( unsigned int flags );
 	bool TaskRequiresCrouch() const;
 	void ApplyTaskPosture( CBotCmd &cmd ) const;
-	void ResetPropAvoidance();
-	bool UpdatePropAvoidance( CGlobalVars *globals, CBotCmd &cmd, bool jumpLeg, bool takeoff, bool crouch );
-	void ReportPropAvoidance() const;
-	void ResetPlayerAvoidance();
-	void UpdatePlayerAvoidance( CGlobalVars *globals, CBotCmd &cmd, const Vector &blockedWish );
-	bool PlayerAvoidanceActive( float now ) const;
-	IPlayerInfo *PlayerAvoidanceAlly( edict_t *other, int expectedUserId = 0 ) const;
+	bool CanCombatStep( const Vector &worldWish, bool crouch, float interval ) const;
 	bool CanPlayerAvoidStep( const Vector &wish, bool crouch, float interval, edict_t *contact ) const;
-	void ReportPlayerAvoidance() const;
+	IPlayerInfo *PlayerAvoidanceAlly( edict_t *other, int expectedUserId = 0 ) const;
 	void InitializeCombatSkill( int skill = -1 );
 	// agpb_nametag is sampled when the bot is created.
 	bool m_bShowDifficultyTag = false;
 	void UpdateDifficultyClanTag();
 	void ResetWeaponSelection( const char *reason = "reset" );
-	bool UpdateWeaponSelection( CGlobalVars *globals, CBotCmd &cmd, edict_t *visibleEnemy, float distance,
-	                            bool jumpApproach = false );
+	bool UpdateWeaponSelection( CGlobalVars *globals, CBotCmd &cmd, edict_t *visibleEnemy, float distance );
 	void UpdateSilencer( CGlobalVars *globals, CBotCmd &cmd );
 	bool UpdateGrenadeThrow( CGlobalVars *globals, CBotCmd &cmd );
-	bool PlanGrenadeThrow( CGlobalVars *globals, bool infection );
+	bool PlanGrenadeThrow( CGlobalVars *globals );
 	void ResetGrenadeThrow();
 	bool GrenadeLandingSafe( CGlobalVars *globals, const Vector &landing, float radius ) const;
-	bool CoverGrenadeThreatHidden( edict_t *enemy ) const;
 	void UpdateIdleWeaponZoom( CGlobalVars *globals, CBotCmd &cmd );
-	enum class KnifeIntent { None, Spawn, Jump, Combat };
-	KnifeIntent ChooseKnifeIntent( CGlobalVars *globals, const CBotCmd &cmd, bool enemyVisible,
-	                              edict_t *enemy, edict_t *active );
-	bool ShouldUseCombatKnife( edict_t *enemy, bool holdingKnife ) const;
-	void BeginKnifeSpawn( float now );
 	void UpdatePurchases( CGlobalVars *globals );
 	void UpdateCommunication( CGlobalVars *globals );
 	IPlayerInfo *RadioIssuerInfo( edict_t *issuer, const AgPBRadioIssuer &context ) const;
 	AgPBRadio RadioStatus() const;
-	void RespondToRadio( AgPBRadio call, const AgPBRadioIssuer &issuer, IPlayerInfo &source, float now );
-	bool ChatScopeValid() const;
-	bool CanIdleChat() const;
-	void ExecuteRadioOrder( CGlobalVars *globals, CBotCmd &cmd );
-	void ClearCombat( const char *reason = "reset" );
-	bool UpdateCombat( CGlobalVars *globals, CBotCmd &cmd, Vector &blockedCombatWish );
-	bool TryStartCover( CGlobalVars *globals, bool reloading, bool withdrawing = false );
-	bool CanThrowFromCover( float now ) const;
-	edict_t *CoverReloadWeapon() const;
-	void UpdateCoverTask( CGlobalVars *globals, CBotCmd &cmd );
-	void UpdateCoverFire( CGlobalVars *globals, CBotCmd &cmd, edict_t *enemy, int userId );
-	void ResetZombieMode();
-	void UpdateZombieMode( CGlobalVars *globals, CBotCmd &cmd );
-	bool ZombieModeAimPoint( edict_t *target, Vector &point ) const;
-	void UpdateZMCombat( CGlobalVars *globals, CBotCmd &cmd, edict_t *target, AgPBZRRole role );
-	bool IsZMHoldingPosition() const;
-	IPlayerInfo *ZMPlayer( edict_t *entity, AgPBZRRole role, int expectedUserId = 0 ) const;
-	bool StartZMRoute( int goal, float now, bool camp, const Vector *escapeFrom = NULL );
-	bool AdoptZMRoute( int goal, const CUtlVector<int> &path, float now, bool camp, bool retreat,
-		int allowedTransport = AgPB_AnyTransport );
+	void ClearCombat( const char *reason = "reset", bool keepReaction = false );
+	void ResetZE();
+	bool ZEGuardGround( bool *canHold = NULL ) const;
+	bool WaitInsideZEPortal( CGlobalVars *globals, CBotCmd &cmd, edict_t *visible, bool scan );
+	bool ZEClosingOnThreat( const Vector &wish, float now ) const;
+	void WatchZEApproach( CGlobalVars *globals, CBotCmd &cmd ) const;
+	void UpdateZE( CGlobalVars *globals, CBotCmd &cmd );
+	bool ZEAimPoint( edict_t *target, Vector &point ) const;
+	void UpdateZECombat( CGlobalVars *globals, CBotCmd &cmd, edict_t *target, AgPBZRRole role );
+	bool IsZEHoldingPosition() const;
+	IPlayerInfo *ZEPlayer( edict_t *entity, AgPBZRRole role, int expectedUserId = 0 ) const;
+	bool AdoptZERoute( int goal, const CUtlVector<int> &path, float now, bool retreat,
+		int allowedTransport = AgPB_AnyTransport, uintp item = (uintp)INVALID_EHANDLE_INDEX,
+		AgPBTaskId interaction = AgPBTaskId::DeliverItem );
+	void ReleaseZEGoal( float now );
+	bool UpdateZEDelivery( CGlobalVars *globals, CBotCmd &cmd, edict_t *visible, bool scan );
+	bool UpdateZEButtons( CGlobalVars *globals, CBotCmd &cmd, edict_t *visible, bool scan );
+	void AssignZECamp( float now );
+	bool WaitAtZEGuardPoint( CGlobalVars *globals, CBotCmd &cmd );
+	void MoveToZEStand( CGlobalVars *globals, CBotCmd &cmd, const Vector &stand, bool crouch, float stepSize );
 	bool PlanZEObjectiveRoute( float now, const Vector *threat );
 	bool IsZEHelicopterWaitGoal( int waypoint ) const;
 	float ZEHelicopterWaitRange( const AgPBPath &station ) const;
 	void UpdateZEHelicopterWaitStand( CGlobalVars *globals, CBotCmd &cmd, const AgPBPath &station );
-	bool PlanZMHuman( CGlobalVars *globals, const Vector *threat, bool retreat );
-	struct ZMSighting;
-	bool PlanZMZombie( float now, const ZMSighting *target, int targetWaypoint = -1 );
+	struct ZESighting;
+	bool PlanZEZombie( float now, const ZESighting *target, int targetWaypoint = -1 );
 	bool PlanZEZombieSearch( float now );
-	int ZMClientWaypoint( edict_t *entity, const Vector &position ) const;
-	bool ZMGroundMove( const Vector &step, CBotCmd &cmd ) const;
-	bool ZMThreatCanReach( edict_t *threat, const Vector &position ) const;
-	int FindZMRouteEntry() const;
-	int FindZMRouteFallback( int avoid = -1 ) const;
-	void UpdateZMCombatOverlay( CGlobalVars *globals, CBotCmd &cmd, edict_t *target );
-	void UpdateCombatMovement( CGlobalVars *globals, CBotCmd &cmd, edict_t *target,
-	                           edict_t *weapon, bool fireIntent, bool reloadIntent, bool decisionTick,
-	                           Vector &blockedCombatWish );
-	bool CombatStrafeLogEnabled() const;
-	void ReportCombatStrafe( CGlobalVars *globals, const CBotCmd &cmd, const Vector &start );
+	int ZEClientWaypoint( edict_t *entity, const Vector &position ) const;
+	bool ZEGroundMove( const Vector &step, CBotCmd &cmd ) const;
+	bool UpdateZEControl( float now, CBotCmd &cmd, bool duck, bool scan );
+	bool ZEThreatCanReach( edict_t *threat, const Vector &position ) const;
+	int FindZERouteEntry() const;
+	int FindZERouteFallback( int avoid = -1 ) const;
+	void UpdateZECombatOverlay( CGlobalVars *globals, CBotCmd &cmd, edict_t *target );
 	void PauseCombatOwner( CGlobalVars *globals );
 	void ObserveCombatShots();
 	void TrackCombatWeapon( uintp weaponHandle, int clip );
 	void AimAndFire( CGlobalVars *globals, CBotCmd &cmd, edict_t *target, const Vector &eye, Vector point,
-	                 unsigned int visibility, edict_t *weapon, bool knife, int clip, int reserve, Vector *blockedCombatWish,
-	                 bool infectionHuman = false );
-	bool IsCombatEnemy( edict_t *target, int expectedUserId = 0 ) const;
+	                 unsigned int visibility, edict_t *weapon, bool knife, int clip, int reserve );
 	bool CombatAimPoint( edict_t *target, const Vector &eye, Vector &point, bool requireViewCone, unsigned int *visibility = NULL ) const;
 	edict_t *CurrentCombatWeapon( uintp &handle, bool &knife, int &clip, int &reserve ) const;
 	static AgPBWeaponSelect::Weapon ClassifyWeapon( edict_t *weapon );
 	void ClearBreakable();
 	int BreakableBrushHealthLimit() const;
+	bool CoverZEBreakers( const AgPBObstacle &obstacle, float now, bool linked = false ) const;
+	void OfferZEShot( float now );
+	void TakeZEShot( float now, bool duck );
+	bool CanHoldZEGateShot( float now ) const;
+	bool ZEFirearmReady( float now ) const;
+	void YieldZEBreakable( float now, const char *reason );
 	bool BeginBreakable( const AgPBObstacle &obstacle, float now, bool crouch, bool explosive = false );
 	bool UpdateBreakable( CGlobalVars *pGlobals, CBotCmd &cmd );
 	void FailBreakable( const char *reason );
@@ -442,6 +389,8 @@ private:
 	CUtlVector<int> m_vecRoute;
 	int    m_iRouteIndex;
 	int    m_iGoalWaypoint;
+	int    m_iWalkOffsetIndex = -1;
+	Vector m_vWalkOffset = Vector( 0, 0, 0 );
 	int    m_iRouteAllowedTransport = AgPB_AnyTransport;
 	float  m_flRouteProgressDistance;
 	float  m_flStuckCheckTime;
@@ -450,7 +399,6 @@ private:
 	float  m_flRouteDoorCheckAt = 0.0f;
 	float  m_flRouteDoorPauseUntil = 0.0f;
 	float  m_flRouteDoorReachUntil = 0.0f;
-	Vector m_vBlockedRouteWish;
 	bool   m_bRouteArrived;
 	float  m_flRouteSettleSince;
 	bool   m_bRouteLegAirborne;
@@ -506,7 +454,6 @@ private:
 	std::uint64_t m_uBreakTaskToken;
 	AgPBTaskStack m_Tasks;
 	AgPBLocalPlannerState m_Autonomy;
-	AgPBSearch::State m_Search;
 	bool m_bAutonomous;
 	bool m_bWasAlive;
 	std::uint64_t m_uObservedTaskToken;
@@ -515,34 +462,8 @@ private:
 	float m_flTaskActionStarted;
 	float m_flNextTaskUse;
 	uintp m_uLastTaskUseHandle;
-	uintp m_uDeclinedObjectiveHandle;
-	std::uint64_t m_uPickupActionToken = 0;
-	float m_flPickupActionDeadline = 0.0f, m_flPickupNextSelectAt = 0.0f;
-	bool m_bPickupDropIssued = false;
-	bool m_bPickupEquipping = false;
-	uintp m_uDeclinedPickupHandle = (uintp)INVALID_EHANDLE_INDEX;
-	float m_flPickupRetryAfter = 0.0f;
-	float m_flNextPickupScan = 0.0f;
-	struct RequestedWeaponDrop
-	{
-		uintp requester = (uintp)INVALID_EHANDLE_INDEX;
-		uintp weapon = (uintp)INVALID_EHANDLE_INDEX;
-		float deadline = 0.0f;
-		float nextSelect = 0.0f;
-		bool c4 = false;
-	} m_RequestedWeaponDrop;
-	float m_flObjectiveRetryAfter;
-	uintp m_uEscapeBombHandle;
-	unsigned int m_uEscapeRoundEpoch;
-	bool m_bEscapeCommitted;
-	CUtlVector<int> m_vecEscapeFailedGoals;
-	float m_flEscapeRetryAfter;
-	float m_flNextEscapeReport;
-	AgPBChatState m_Chat;
 	AgPBRadioOrder m_PendingRadio;
-	AgPBRadioOrder m_RadioOrder;
 	AgPBRadioReply m_RadioReply;
-	Vector m_vRadioPathTarget = Vector( 0, 0, 0 );
 	float m_flNextRadio = 0.0f;
 
 	enum class GrenadePhase { Idle, Prepare, Prime, Release };
@@ -552,28 +473,74 @@ private:
 		uintp weapon = (uintp)INVALID_EHANDLE_INDEX, enemy = (uintp)INVALID_EHANDLE_INDEX;
 		int userId = 0, ammoType = -1, ammoBefore = 0;
 		float deadline = 0.0f, nextAim = 0.0f, safetyRadius = 0.0f, maxFlight = 0.0f;
-		bool coverCrouch = false;
 		bool nativeThrowQueued = false;
 		Vector landing = Vector( 0, 0, 0 );
 		QAngle aim = QAngle( 0, 0, 0 );
 	};
 	GrenadeThrow m_Grenade;
-	float m_flNextGrenadeCheck = 0.0f, m_flGrenadeRetryUntil = 0.0f;
+	float m_flNextGrenadeCheck = 0.0f;
 	unsigned int m_uConfirmedGrenades = 0;
 	const char *m_pszGrenadeState = "idle";
 
-	struct ZMSighting
+	struct ZESighting
 	{
 		uintp handle = (uintp)INVALID_EHANDLE_INDEX;
 		int userId = 0;
 		Vector origin = Vector( 0, 0, 0 );
 		float seenAt = -1.0f;
 	};
-	struct ZMState
+	struct ZEControl
 	{
+		uintp target = (uintp)INVALID_EHANDLE_INDEX, gate = (uintp)INVALID_EHANDLE_INDEX;
+		Vector from = Vector( 0, 0, 0 ), to = Vector( 0, 0, 0 );
+		float until = 0;
+		bool detour = false;
+		bool walkFire = false;
+		bool shotGate = false;
+		bool missingFloor = false;
+	};
+	struct ZEGuardWait
+	{
+		int camp = -1, exit = -1, slot = -1, cleared = -1;
+		uintp portal = (uintp)INVALID_EHANDLE_INDEX;
+		bool inside = false;
+		unsigned int rejected = 0;
+		uintp door = (uintp)INVALID_EHANDLE_INDEX, trigger = (uintp)INVALID_EHANDLE_INDEX;
+		uintp sweep = (uintp)INVALID_EHANDLE_INDEX;
+		float probeAt = 0, clearSince = -1, leadUntil = 0, retryAt = 0;
+		QAngle angles = QAngle( 0, 0, 0 );
+	};
+	struct ZEButtonJob
+	{
+		uintp button = (uintp)INVALID_EHANDLE_INDEX, failure = (uintp)INVALID_EHANDLE_INDEX;
+		uintp blocked = (uintp)INVALID_EHANDLE_INDEX;
+		float nextScan = 0, blockedUntil = 0, tryAt = 0, started = 0;
+	};
+	struct ZEDelivery
+	{
+		uintp item = (uintp)INVALID_EHANDLE_INDEX, zone = (uintp)INVALID_EHANDLE_INDEX;
+		uintp failure = (uintp)INVALID_EHANDLE_INDEX;
+		int destination = -1;
+		bool carrying = false;
+		float retryAt = 0, deadline = 0, selectAt = 0, dropAt = 0, removedAt = -1;
+	};
+	struct ZEState
+	{
+		ZEDelivery delivery;
+		ZEButtonJob switches;
+		ZEGuardWait guardWait;
 		AgPBZRRole role = AgPBZRRole::Unknown;
-		ZMSighting sight;
-		ZMSighting pursuit;
+		ZESighting sight;
+		ZESighting pursuit;
+		Vector nearestThreat = Vector( 0, 0, 0 );
+		float nearestUntil = 0;
+		Vector lastOrigin = Vector( 0, 0, 0 );
+		float lastOriginTime = -1.0f;
+		bool newChaseEntry = false;
+		Vector chaseTrail[12];
+		int trailCount = 0, returnStep = -1;
+		bool lostChase = false;
+		float chaseReportAt = 0.0f;
 		std::uint64_t task = 0;
 		int goal = -1, blockedGoal = -1;
 		float scanAt = 0.0f, planAt = 0.0f, blockedUntil = 0.0f;
@@ -582,17 +549,30 @@ private:
 		float sweepAt = 0.0f, sweepYaw = 0.0f;
 		float knifeTravelCheckAt = 0.0f, knifeSwingAt = -1.0f;
 		bool knifeTravel = false;
-		bool campGoal = false, retreating = false, holding = false, pursuing = false, reachableThreat = false;
+		bool retreating = false, holding = false, pursuing = false, reachableThreat = false;
 		bool enemyVisible = false;
+		float breakRetryAt = 0.0f;
+		// A temporary route stays temporary even after the gate opens.
+		bool gateApproach = false;
+		ZEControl control, relief;
+		Vector reliefAim = Vector( 0, 0, 0 );
+		float offerAt = 0;
+		int reliefObjective = -1;
+		AgPBZE::RearGuard rear;
+		float controlScanAt = 0, retryControlAt = 0;
+		uintp skippedControl = (uintp)INVALID_EHANDLE_INDEX;
+		bool nearLanding = false;
+		uintp crossingBrush = (uintp)INVALID_EHANDLE_INDEX;
 		uintp ignoredBreakHandle = (uintp)INVALID_EHANDLE_INDEX;
 		int escapeTransport = -1, escapeCheckpoint = -1, escapeObjective = -1;
-		int escapeLocalGoal = -1;
+		int escapeLocalGoal = -1, escapeWaitExit = -1;
+		uintp shortcut = (uintp)INVALID_EHANDLE_INDEX;
 		CUtlVector<int> escapeDepartures, escapeCrossings;
 		bool escaping = false, escapeWaiting = false, escaped = false, escapeLocalChosen = false;
 		bool helicopterWaitStandChosen = false;
 		Vector helicopterWaitStand = Vector( 0, 0, 0 );
 	};
-	ZMState m_ZM;
+	ZEState m_ZE;
 
 	struct AgentIntentState
 	{
@@ -600,7 +580,7 @@ private:
 		unsigned int mapSerial = 0;
 		unsigned int roundEpoch = 0;
 		int waypoint = -1;
-		int team = 0;
+		AgPBZRRole role = AgPBZRRole::Unknown;
 		float deadline = 0.0f;
 		bool camp = false;
 		bool arrived = false;
@@ -609,18 +589,9 @@ private:
 	AgentIntentState m_AgentIntent;
 
 	// Combat is a command overlay; it never replaces the route/task owner.
-	float m_flNextCoverAt = 0.0f, m_flCoverReachedAt = 0.0f;
-	int m_iCoverEnemyUserId = 0;
-	uintp m_uCoverReloadWeapon = (uintp)INVALID_EHANDLE_INDEX;
-	int m_iCoverReloadClip = -1;
 	int m_iCombatSkill = 80;
 	int m_iCombatDifficulty = 3;
-	float m_flCombatIdealReaction = 0.1f;
-	float m_flCombatActualReaction = 0.1f;
-	float m_flCombatReactionLastTime = -1.0f;
-	float m_flCombatReactionNextAt = 0.0f;
-	float m_flCombatSurpriseUntil;
-	float m_flCombatRearCheckAt;
+	float m_flCombatSurpriseUntil, m_flCombatAlertUntil;
 	float m_flCombatFirePause;
 	float m_flNextBurstRequest = 0.0f;
 	float m_flCombatZoomCheckAt = -1.0f;
@@ -632,31 +603,14 @@ private:
 	int m_iCombatEnemyUserId;
 	int m_iCombatLastClip;
 	std::uint64_t m_uCombatOwnerToken = 0;
-	float m_flCombatLastTime;
 	float m_flCombatAimError;
 	bool m_bCombatRelease;
 	unsigned int m_uCombatAttackCommands;
 	unsigned int m_uCombatConfirmedShots;
 	const char *m_pszCombatState;
-	AgPBCombatMove::State m_CombatMovement;
-	AgPBCombatMove::Output m_CombatMovePlan;
-	bool m_bCombatMovePlanValid = false;
-	bool m_bCombatSniperStop = false;
 	AgPBFiring::State m_CombatFire;
 	const char *m_pszCombatFire = "idle";
 	bool m_bCombatFireHold = false;
-	const char *m_pszCombatMotion = "idle";
-	float m_flCombatMoveForward = 0.0f, m_flCombatMoveSide = 0.0f;
-	float m_flCombatMoveDistance = 0.0f, m_flCombatMoveSpeed = 0.0f;
-	bool m_bCombatMoveBlocked = false;
-	int m_iCombatMoveTick = -1;
-	Vector m_vCombatMoveRight;
-	float m_flCombatMovePolicySide = 0.0f, m_flCombatMoveSafeSide = 0.0f;
-	const char *m_pszCombatMoveFilter = "none";
-	const char *m_pszCombatStrafeLogPhase = "";
-	float m_flCombatStrafeLogAt = -1.0f;
-	bool m_bCombatDuckWanted = false;
-	float m_flCombatEyeZ = -1.0f, m_flCombatEyeStableSince = 0.0f;
 	AgPBWeaponSelect::State m_WeaponSelection;
 	std::uint64_t m_uIdleReloadKey = 0;
 	bool m_bPrefersSilencer = false;
@@ -664,24 +618,7 @@ private:
 	float m_flIdleReloadDeadline = 0.0f;
 	float m_flIdleReloadRetryAt = 0.0f;
 	bool m_bCombatReloadRequested = false;
-	unsigned int m_uKnifeSpawnRound = 0;
-	float m_flKnifeSpawnAt = -1.0f;
-	bool m_bKnifeSpawnChecked = false;
-	bool m_bKnifeSpawnTravel = false;
-	int m_iKnifeJumpFrom = -1, m_iKnifeJumpTo = -1;
-	std::uint64_t m_uKnifeJumpOwner = 0;
 	AgPBPurchaseState m_Purchases;
-	AgPBPropAvoid::State m_PropAvoidance;
-	const char *m_pszPropAvoidance = "idle";
-	unsigned int m_uPropAvoidanceReplans = 0;
-	AgPBPlayerAvoid::State m_PlayerAvoidance;
-	Vector m_vPlayerAvoidanceWish;
-	int m_iPlayerAvoidanceWishTick = -1;
-	const char *m_pszPlayerAvoidance = "idle";
-	float m_flPlayerAvoidanceAt = -1.0f;
-	bool m_bPlayerAvoidanceActive = false;
-	bool m_bPlayerAvoidanceYielding = false;
-	unsigned int m_uPlayerAvoidanceReplans = 0;
 	const char *m_pszWeaponSelection = "idle";
 	uintp m_uWeaponSelected = (uintp)INVALID_EHANDLE_INDEX;
 	unsigned int m_uWeaponSelectCommands = 0;
@@ -745,6 +682,7 @@ private:
 	unsigned int m_uNextSerial;
 	FillRequest m_Fill;
 	float m_flNextAutoPlayersAt = 0.0f;
+	float m_flNextGuardAt = 0.0f;
 };
 
 /** netvar 字段表注册表（按 ServerClass 缓存，进程内单例）。 */

@@ -4,9 +4,9 @@
 #include "game_mode.h"
 #include "weapon_selection.h"
 
-inline const char *AgPB_PurchaseRoleGate( AgPBGameMode mode, AgPBZRRole role )
+inline const char *AgPB_PurchaseRoleGate( AgPBZRRole role )
 {
-	if ( !AgPB_IsInfectionMode( mode ) || role == AgPBZRRole::Human ) return nullptr;
+	if ( role == AgPBZRRole::Human ) return nullptr;
 	return role == AgPBZRRole::Zombie ? "zr-zombie" : "waiting-zr-role";
 }
 
@@ -17,14 +17,13 @@ struct AgPBPurchaseRound
 	float liveAt = 0.0f;
 	bool active = false;
 	bool freeze = false;
-	int lastWinner = 0;
 };
 
 const AgPBPurchaseRound &AgPB_PurchaseRound();
 
 enum class AgPBPurchaseStage
 {
-	Primary, Armor, Pistol, HE, Flash, Smoke, Defuser, PrimaryAmmo, PistolAmmo, Complete
+	Primary, Armor, Pistol, HE, Flash, Smoke, PrimaryAmmo, PistolAmmo, Complete
 };
 
 struct AgPBPurchaseState
@@ -37,7 +36,6 @@ struct AgPBPurchaseState
 	int attempted = 0;
 	int confirmed = 0;
 	int spent = 0;
-	bool teamCanBuy = true;
 	const char *plan = "undecided";
 	const char *status = "waiting-round";
 	const char *lastItem = "none";

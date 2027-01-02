@@ -23,7 +23,7 @@
  *
  * CS-EBOT's source/ssm/ssm.cpp was cross-checked: its remembered process
  * retains an absolute deadline. This implementation keeps SyPB's desire
- * arbitration and allows more than one suspended normal-mode task. AgPB's
+ * arbitration and allows more than one suspended local task. AgPB's
  * agent authority is a separate goal arbitration layer; local execution
  * children do not acquire authority over their owning goal.
  * AgPB adaptation: MITNC-1.0-only.
@@ -39,9 +39,9 @@ AgPBTask Normalize( const AgPBTask &request )
 {
 	AgPBTask task = request;
 	task.token = 0;
-	if ( task.id == AgPBTaskId::Normal )
+	if ( task.id == AgPBTaskId::Idle )
 	{
-		task.desire = AgPBTaskPriority::Normal;
+		task.desire = AgPBTaskPriority::Idle;
 		task.canResume = true;
 		task.deadline = 0.0f;
 	}
@@ -66,8 +66,8 @@ bool SamePayload( const AgPBTask &a, const AgPBTask &b )
 }
 
 AgPBTask::AgPBTask()
-	: id( AgPBTaskId::Normal ),
-	  desire( AgPBTaskPriority::Normal ),
+	: id( AgPBTaskId::Idle ),
+	  desire( AgPBTaskPriority::Idle ),
 	  waypoint( -1 ),
 	  entityHandle( 0 ),
 	  hasEntity( false ),
@@ -84,22 +84,13 @@ const char *AgPBTaskName( AgPBTaskId id )
 {
 	switch ( id )
 	{
-	case AgPBTaskId::Normal: return "normal";
+	case AgPBTaskId::Idle: return "idle";
 	case AgPBTaskId::MoveToPosition: return "move_to_position";
-	case AgPBTaskId::Investigate: return "investigate";
-	case AgPBTaskId::Camp: return "camp";
+	case AgPBTaskId::DeliverItem: return "deliver_item";
+	case AgPBTaskId::ActivateButton: return "activate_button";
 	case AgPBTaskId::Pause: return "pause";
 	case AgPBTaskId::DestroyBreakable: return "destroy_breakable";
-	case AgPBTaskId::PlantBomb: return "plant_bomb";
-	case AgPBTaskId::DefuseBomb: return "defuse_bomb";
-	case AgPBTaskId::PickupBomb: return "pickup_bomb";
-	case AgPBTaskId::RescueHostage: return "rescue_hostage";
-	case AgPBTaskId::EscortHostages: return "escort_hostages";
-	case AgPBTaskId::EscapeBomb: return "escape_bomb";
 	case AgPBTaskId::AgentIntention: return "agent_intention";
-	case AgPBTaskId::PickupWeapon: return "pickup_weapon";
-	case AgPBTaskId::RadioOrder: return "radio_order";
-	case AgPBTaskId::SeekCover: return "seek_cover";
 	}
 	return "unknown";
 }
@@ -292,11 +283,11 @@ bool AgPBTaskStack::Complete( std::uint64_t token )
 {
 	if ( token == 0 || token != m_activeToken )
 		return false;
-	if ( Current().id == AgPBTaskId::Normal )
+	if ( Current().id == AgPBTaskId::Idle )
 	{
-		AgPBTask normal;
-		normal.token = NextToken();
-		Current() = normal;
+		AgPBTask idle;
+		idle.token = NextToken();
+		Current() = idle;
 		RemoveChildren( token );
 	}
 	else
@@ -310,7 +301,7 @@ bool AgPBTaskStack::Complete( std::uint64_t token )
 
 bool AgPBTaskStack::Remove( AgPBTaskId id )
 {
-	if ( id == AgPBTaskId::Normal )
+	if ( id == AgPBTaskId::Idle )
 		return false;
 	for ( std::size_t i = 1; i < m_tasks.size(); ++i )
 	{
@@ -372,9 +363,9 @@ bool AgPBTaskStack::Expire( float now )
 void AgPBTaskStack::Reset()
 {
 	m_tasks.clear();
-	AgPBTask normal;
-	normal.token = NextToken();
-	m_tasks.push_back( normal );
+	AgPBTask idle;
+	idle.token = NextToken();
+	m_tasks.push_back( idle );
 	m_currentIndex = 0;
-	m_activeToken = normal.token;
+	m_activeToken = idle.token;
 }

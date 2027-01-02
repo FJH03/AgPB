@@ -1,5 +1,5 @@
 // Owned-weapon execution for the SyPB policy in weapon_selection.h.
-// Infection knife travel and idle swings reference CS-EBOT 2333562 basecode.cpp and control.cpp,
+// ZE knife travel and idle swings reference CS-EBOT 2333562 basecode.cpp and control.cpp,
 // Copyright (c) 2003-2009 Yet Another POD-Bot Development Team and CS-EBOT contributors.
 // AgPB: MITNC-1.0-only. Reads public SendTables; submits CUserCmd only.
 #include <tier1/strtools.h>
@@ -156,39 +156,29 @@ void CAgPB::ResetWeaponSelection( const char *reason )
     m_pszWeaponSelection = reason;
 }
 
-bool CAgPB::UpdateWeaponSelection( CGlobalVars *globals, CBotCmd &cmd, edict_t *visibleEnemy, float distance,
-                                    bool jumpApproach )
+bool CAgPB::UpdateWeaponSelection( CGlobalVars *globals, CBotCmd &cmd, edict_t *visibleEnemy, float distance )
 {
     const AgPBTask &task = m_Tasks.Current();
-    const bool intent = m_bAutonomous || m_bRoam || HasRoute() || task.id != AgPBTaskId::Normal;
-    const AgPBGameMode mode = AgPB_GameMode();
-    const bool zrMode = AgPB_IsInfectionMode( mode );
-    const AgPBZRRole zmRole = zrMode && m_bAutonomous && m_pInfo != NULL ?
+    const AgPBZRRole role = m_bAutonomous && m_pInfo != NULL ?
         AgPB_ZRRoleForUserId( m_pInfo->GetUserID() ) : AgPBZRRole::Unknown;
-    const bool zmZombie = zmRole == AgPBZRRole::Zombie;
+    const bool zombie = role == AgPBZRRole::Zombie;
     const bool knifeOnly = AgPBWeaponSelect::KnifeOnly();
-    const bool ordinary = task.id == AgPBTaskId::Normal || task.id == AgPBTaskId::MoveToPosition ||
-        task.id == AgPBTaskId::Investigate || task.id == AgPBTaskId::Camp || task.id == AgPBTaskId::Pause ||
-        task.id == AgPBTaskId::AgentIntention ||
-        ( task.id == AgPBTaskId::PickupWeapon && visibleEnemy != NULL );
     unsigned int leg = 0, next = 0;
     if ( m_iRouteIndex > 0 ) BotWaypoints().IsConnected( RouteNode( m_iRouteIndex - 1 ), RouteNode( m_iRouteIndex ), &leg );
     BotWaypoints().IsConnected( RouteNode( m_iRouteIndex ), RouteNode( m_iRouteIndex + 1 ), &next );
-    const bool jumpRoute = ( ( leg | next ) & AgPB_PATH_JUMP ) != 0 &&
-        !( zrMode && IsRidingTransport() );
-    const bool zeRunUpCombat = mode == AgPB_MODE_ZE && zmRole == AgPBZRRole::Human &&
-        visibleEnemy != NULL && jumpRoute && !jumpApproach;
-    if ( jumpApproach != jumpRoute && !zeRunUpCombat ) return false;
+    const bool jumpRoute = ( ( leg | next ) & AgPB_PATH_JUMP ) != 0 && !IsRidingTransport();
+    if ( jumpRoute && ( role != AgPBZRRole::Human || visibleEnemy == NULL ) ) return false;
 
     m_bCombatReloadRequested = false;
     m_iSilencerCheckTick = -1;
     const AgPBPath *node = BotWaypoints().Get( RouteNode( m_iRouteIndex ) );
     const int flags = GetNetVarInt( "m_fFlags" );
-    if ( globals == NULL || !IsAlive() || !intent || !ordinary || !m_bCombatEnabled || !agpb_combat.GetBool() ||
-         ( mode != AgPB_MODE_NORMAL && zmRole == AgPBZRRole::Unknown ) || AgPB_IsRoundFrozen() || ( flags & FL_FROZEN ) != 0 ||
+    if ( globals == NULL || !IsAlive() || !m_bCombatEnabled || !agpb_combat.GetBool() ||
+         role == AgPBZRRole::Unknown || AgPB_IsRoundFrozen() || ( flags & FL_FROZEN ) != 0 ||
          ( flags & FL_ONGROUND ) == 0 || GetNetVarInt( "movetype" ) == MOVETYPE_LADDER ||
          ( node != NULL && ( node->flags & AgPB_WP_LADDER ) != 0 ) ||
-         NetVar_HandleIsValid( m_uBreakHandle ) || ( cmd.buttons & ( IN_USE | IN_JUMP ) ) != 0 || cmd.weaponselect != 0 ||
+         task.id == AgPBTaskId::DestroyBreakable || NetVar_HandleIsValid( m_uBreakHandle ) ||
+         ( cmd.buttons & ( IN_USE | IN_JUMP ) ) != 0 || cmd.weaponselect != 0 ||
          ( task.deadline > 0.0f && globals->curtime >= task.deadline ) )
     { ResetWeaponSelection( "priority-or-inactive" ); return false; }
 
@@ -201,11 +191,6 @@ bool CAgPB::UpdateWeaponSelection( CGlobalVars *globals, CBotCmd &cmd, edict_t *
     AgPBWeaponSelect::Input input;
     input.now = globals->curtime; input.enemyVisible = visibleEnemy != NULL; input.distance = distance;
     input.underwater = GetNetVarInt( "m_nWaterLevel" ) >= 2;
-    // Jump traversal owns the command and doesn't run a fresh combat scan.
-    if ( jumpApproach && m_Search.visual.valid && input.now - m_Search.visual.observedAt <= 0.25f )
-        return false;
-    const KnifeIntent knifeIntent = zrMode ? KnifeIntent::None :
-        ChooseKnifeIntent( globals, cmd, input.enemyVisible, visibleEnemy, HandleToEdict( active ) );
     std::uint64_t ownedKnife = 0;
     bool gunNeedsReload = false;
     for ( int i = 0; i < owned.Count(); ++i )
@@ -215,32 +200,30 @@ bool CAgPB::UpdateWeaponSelection( CGlobalVars *globals, CBotCmd &cmd, edict_t *
         if ( candidate.key == active ) input.current = candidates.Count();
         candidates.AddToTail( candidate );
         if ( candidate.weapon == Weapon::Knife ) ownedKnife = candidate.key;
-        else if ( zmRole == AgPBZRRole::Human && NeedsIdleReload( candidate, input, true ) ) gunNeedsReload = true;
+        else if ( !zombie && NeedsIdleReload( candidate, input, true ) ) gunNeedsReload = true;
     }
     constexpr int weaponActions = IN_ATTACK | IN_ATTACK2 | IN_RELOAD | IN_USE | IN_JUMP;
-    const bool infectionKnifeReady = zrMode && AgPB_PurchaseRound().active && !input.enemyVisible && !input.underwater &&
-        !jumpRoute && !m_ZM.retreating && ( cmd.buttons & weaponActions ) == 0 &&
+    const bool knifeReady = AgPB_PurchaseRound().active && !input.enemyVisible && !input.underwater &&
+        !jumpRoute && !m_ZE.retreating && !m_ZE.rear.assigned && !m_ZE.nearLanding && m_ZE.escapeWaitExit < 0 &&
+        !m_ZE.rear.regroup && ( cmd.buttons & weaponActions ) == 0 &&
         ( node == NULL || ( node->flags & ( AgPB_WP_LIFT | AgPB_WP_TRANSPORT | AgPB_WP_USEBUTTON ) ) == 0 ) &&
         !IsRidingTransport();
-    const bool safeTravel = zmRole == AgPBZRRole::Human && infectionKnifeReady && !gunNeedsReload && ownedKnife != 0 &&
-        !IsZMHoldingPosition() && RouteNode( m_iRouteIndex + 1 ) >= 0 &&
-        ( m_ZM.sight.seenAt < 0.0f || input.now - m_ZM.sight.seenAt >= 5.0f );
-    if ( !safeTravel ) m_ZM.knifeTravel = false;
-    else if ( !m_ZM.knifeTravel && input.now >= m_ZM.knifeTravelCheckAt &&
+    const bool safeTravel = !zombie && knifeReady && !gunNeedsReload && ownedKnife != 0 &&
+        !IsZEHoldingPosition() && m_ZE.guardWait.camp < 0 && RouteNode( m_iRouteIndex + 1 ) >= 0 &&
+        ( m_ZE.sight.seenAt < 0.0f || input.now - m_ZE.sight.seenAt >= 5.0f );
+    if ( !safeTravel ) m_ZE.knifeTravel = false;
+    else if ( !m_ZE.knifeTravel && input.now >= m_ZE.knifeTravelCheckAt &&
               ( m_LastSubmittedCmd.buttons & IN_ATTACK ) == 0 )
     {
-        m_ZM.knifeTravelCheckAt = input.now + RandomFloat( 0.4f, 0.6f );
-        m_ZM.knifeTravel = RandomInt( 1, 3 ) == 1;
+        m_ZE.knifeTravelCheckAt = input.now + RandomFloat( 0.4f, 0.6f );
+        m_ZE.knifeTravel = RandomInt( 1, 3 ) == 1;
     }
-    if ( zmZombie || knifeOnly || m_ZM.knifeTravel || knifeIntent != KnifeIntent::None ) input.forcedKey = ownedKnife;
-    if ( zmZombie && input.forcedKey == 0 ) return false;
-    if ( jumpApproach && ( knifeIntent != KnifeIntent::Jump || input.forcedKey == 0 ) )
-        return false;
+    if ( zombie || knifeOnly || m_ZE.knifeTravel ) input.forcedKey = ownedKnife;
+    if ( zombie && input.forcedKey == 0 ) return false;
 
     // Check the primary before the sidearm. A fresh enemy observation
     // releases any pending idle reload choice.
-    const bool recentThreat = ( m_Search.visual.valid && input.now - m_Search.visual.observedAt <= 5.0f ) ||
-                              ( m_Search.sound.valid && input.now - m_Search.sound.observedAt <= 5.0f );
+    const bool recentThreat = m_ZE.sight.seenAt >= 0.0f && input.now - m_ZE.sight.seenAt <= 5.0f;
     if ( input.enemyVisible || recentThreat || input.forcedKey != 0 )
         m_uIdleReloadKey = 0;
     else
@@ -285,8 +268,7 @@ bool CAgPB::UpdateWeaponSelection( CGlobalVars *globals, CBotCmd &cmd, edict_t *
     }
     if ( choice.waiting )
     {
-        if ( m_ZM.knifeTravel || knifeIntent == KnifeIntent::Spawn || knifeIntent == KnifeIntent::Jump )
-            return false; // Travel and takeoff alignment keep their movement owner.
+        if ( m_ZE.knifeTravel ) return false;
 
         cmd.buttons &= ~( IN_ATTACK | IN_ATTACK2 | IN_RELOAD | IN_USE );
         cmd.forwardmove = cmd.sidemove = cmd.upmove = 0.0f;
@@ -308,48 +290,38 @@ bool CAgPB::UpdateWeaponSelection( CGlobalVars *globals, CBotCmd &cmd, edict_t *
         m_pszCombatState = "idle-reload";
         return true;
     }
-    if ( infectionKnifeReady && !AgPB_ZRIsBeforeFirstInfection() )
+    if ( knifeReady && !AgPB_ZRIsBeforeFirstInfection() )
     {
-        if ( m_ZM.knifeSwingAt < 0.0f )
-            m_ZM.knifeSwingAt = AgPB_PurchaseRound().liveAt + RandomFloat( 10.0f, 30.0f );
-        if ( input.now >= m_ZM.knifeSwingAt )
+        if ( m_ZE.knifeSwingAt < 0.0f )
+            m_ZE.knifeSwingAt = AgPB_PurchaseRound().liveAt + RandomFloat( 10.0f, 30.0f );
+        if ( input.now >= m_ZE.knifeSwingAt )
         {
             const auto personality = m_Autonomy.personality;
             if ( m_flStuckRecoveryUntil > input.now && personality != AgPBLocalPersonality::Careful )
-                m_ZM.knifeSwingAt = input.now + ( personality == AgPBLocalPersonality::Rusher ?
+                m_ZE.knifeSwingAt = input.now + ( personality == AgPBLocalPersonality::Rusher ?
                     RandomFloat( 0.4f, 0.6f ) : RandomFloat( 0.1f, 10.0f ) );
-            else if ( personality == AgPBLocalPersonality::Rusher ) m_ZM.knifeSwingAt = input.now + RandomFloat( 0.1f, 30.0f );
-            else if ( personality == AgPBLocalPersonality::Careful ) m_ZM.knifeSwingAt = input.now + RandomFloat( 10.0f, 100.0f );
-            else m_ZM.knifeSwingAt = input.now + RandomFloat( 0.15f, 75.0f );
+            else if ( personality == AgPBLocalPersonality::Rusher ) m_ZE.knifeSwingAt = input.now + RandomFloat( 0.1f, 30.0f );
+            else if ( personality == AgPBLocalPersonality::Careful ) m_ZE.knifeSwingAt = input.now + RandomFloat( 10.0f, 100.0f );
+            else m_ZE.knifeSwingAt = input.now + RandomFloat( 0.15f, 75.0f );
             if ( active == ownedKnife && ownedKnife != 0 && ( m_LastSubmittedCmd.buttons & ( IN_ATTACK | IN_ATTACK2 ) ) == 0 )
                 cmd.buttons |= RandomInt( 1, 3 ) == 1 ? IN_ATTACK : IN_ATTACK2;
         }
     }
-    if ( !jumpApproach && !input.enemyVisible && !choice.reload && knifeIntent == KnifeIntent::None )
+    if ( !zombie && !input.enemyVisible && !choice.reload )
         m_iSilencerCheckTick = globals->tickcount;
     return false;
 }
 
 void CAgPB::UpdateSilencer( CGlobalVars *globals, CBotCmd &cmd )
 {
-    // ZBot checks the held weapon after reloading and waits 3.5 seconds after sighting an enemy.
-    // The ordinary weapon pass above supplies a fresh no-target check before we add the button.
-    const AgPBTask &task = m_Tasks.Current();
     if ( m_iSilencerCheckTick != globals->tickcount || cmd.weaponselect != 0 ||
          ( cmd.buttons & ( IN_ATTACK | IN_ATTACK2 | IN_RELOAD | IN_USE | IN_JUMP ) ) != 0 ||
          ( m_LastSubmittedCmd.buttons & IN_ATTACK2 ) != 0 || m_Ladder.Active() ||
-         NetVar_HandleIsValid( m_uBreakHandle ) || task.desire >= AgPBTaskPriority::Objective ||
-         task.id == AgPBTaskId::PickupWeapon ||
-         GetNetVarInt( "m_bIsDefusing" ) != 0 || GetNetVarInt( "m_bHasShield" ) != 0 )
+         NetVar_HandleIsValid( m_uBreakHandle ) || GetNetVarInt( "m_bHasShield" ) != 0 )
         return;
 
     const float now = globals->curtime;
-    const float lastSeen = m_Search.visual.observedAt;
-    // Keep the wait even when target death invalidates the seek record. Local hearing
-    // also reports nearby enemies without inspecting an occluded player's position.
-    if ( ( lastSeen >= 0.0f && now - lastSeen < 3.5f ) ||
-         ( AgPBSearch::Alive( m_Search.sound, now ) && now - m_Search.sound.observedAt < 3.0f ) )
-        return;
+    if ( m_ZE.sight.seenAt >= 0.0f && now - m_ZE.sight.seenAt < 3.5f ) return;
 
     uintp active;
     if ( !GetNetVarHandleValue( "m_hActiveWeapon", &active ) ) return;
